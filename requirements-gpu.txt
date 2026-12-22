@@ -1,0 +1,6 @@
+# NVIDIA GPU support (CUDA 12).
+# start.sh / start.bat install this automatically when an NVIDIA GPU with a working driver is found.
+nvidia-cublas-cu12
+# Windows only: the Windows build of ctranslate2 4.9.4 ships cuDNN's loader (cudnn64_9.dll, version 9.10.2.21)
+# but not the rest of cuDNN. The rest must be exactly the same version, or cuDNN refuses to run.
+nvidia-cudnn-cu12==9.10.2.21; sys_platform == "win32"

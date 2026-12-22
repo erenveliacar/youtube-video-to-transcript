@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouTube Video to Transcript</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e4e4df;
+    --accent: #d92d20; --accent-text: #ffffff; --ok: #157f3b; --err: #b42318; --bar: #ecece7;
+    --input: #ffffff; --focus: rgba(217, 45, 32, .18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --card: #1e1e1c; --text: #ececea; --muted: #9a9a94; --line: #30302d;
+      --accent: #f04438; --ok: #3ccb7f; --err: #f97066; --bar: #2c2c29; --input: #252523;
+      --focus: rgba(240, 68, 56, .25);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 20px 60px; }
+  header h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+  header h1 .logo { width: 30px; height: 21px; background: var(--accent); border-radius: 6px; position: relative; flex: none; }
+  header h1 .logo::after { content: ""; position: absolute; left: 12px; top: 6px; border: 5px solid transparent; border-left: 8px solid #fff; border-right: 0; }
+  header p { margin: 0 0 8px; color: var(--muted); }
+  .device { margin: 0 0 24px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+  .device .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .device.gpu .dot { background: var(--ok); }
+  .device strong { color: var(--text); font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .banner { background: #fef3f2; color: #7a271a; border: 1px solid #fecdca; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+  .banner code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; }
+
+  .list-head, .row { display: grid; grid-template-columns: 28px 1fr 140px 170px 118px; gap: 10px; align-items: center; }
+  .list-head { padding: 12px 16px 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  #rows { list-style: none; margin: 0; padding: 0 8px; }
+  .row { padding: 8px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .num { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; }
+  input.url, select {
+    width: 100%; font: inherit; color: var(--text); background: var(--input);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; outline: none;
+  }
+  input.url:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+  input.url:disabled, select:disabled { background: transparent; border-color: transparent; color: var(--text); opacity: 1; -webkit-text-fill-color: var(--text); }
+  select:disabled { appearance: none; -webkit-appearance: none; }
+  .row.invalid input.url { border-color: var(--err); }
+  .sub { font-size: 12.5px; color: var(--muted); margin: 3px 11px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub:empty { display: none; }
+  .row.error .sub { color: var(--err); white-space: normal; }
+  .status { font-size: 13px; color: var(--muted); }
+  .row.done .status .label { color: var(--ok); font-weight: 600; }
+  .row.error .status .label { color: var(--err); font-weight: 600; }
+  .bar { height: 5px; background: var(--bar); border-radius: 3px; overflow: hidden; margin-top: 5px; display: none; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .4s; }
+  .row.working .bar { display: block; }
+  .bar.indeterminate i { width: 35%; animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
+
+  button {
+    font: inherit; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer; white-space: nowrap;
+  }
+  button:hover { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; padding: 10px 20px; }
+  button.primary:hover { filter: brightness(1.07); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  button.ghost:hover { color: var(--text); }
+  button.icon { padding: 5px 8px; font-size: 13px; }
+  .add { margin: 4px 8px 10px; }
+
+  .settings { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; padding: 14px 16px; margin-top: 16px; }
+  .settings label { display: flex; align-items: center; gap: 8px; }
+  .settings select { width: auto; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .actions { display: flex; gap: 10px; align-items: center; margin-top: 20px; flex-wrap: wrap; }
+  .actions .spacer { flex: 1; }
+
+  dialog { width: min(820px, 94vw); max-height: 86vh; border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--card); color: var(--text); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .dlg-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .dlg-head h2 { font-size: 16px; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  dialog pre { margin: 0; padding: 18px; white-space: pre-wrap; word-wrap: break-word; font-family: inherit; font-size: 14.5px; line-height: 1.6; overflow: auto; max-height: calc(86vh - 64px); }
+
+  @media (max-width: 760px) {
+    .list-head { display: none; }
+    .row { grid-template-columns: 1fr 120px; }
+    .num { display: none; }
+    .status { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span class="logo"></span>YouTube Video to Transcript</h1>
+    <p>Paste YouTube links, choose the spoken language, and get text transcripts. Everything runs on your computer.</p>
+    <div class="device" id="device" hidden><span class="dot"></span><span>Running on <strong id="device-name"></strong></span></div>
+  </header>
+
+  <div id="device-note" class="banner" hidden></div>
+
+  <section class="card">
+    <div class="list-head"><span></span><span>Video link</span><span>Language</span><span>Status</span><span></span></div>
+    <ol id="rows"></ol>
+    <button class="ghost add" id="add-row">+ Add link</button>
+  </section>
+
+  <section class="card settings">
+    <label>Model
+      <select id="model">
+        {% for m in models %}<option value="{{ m }}" {% if m == default_model %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+    </label>
+    <span class="hint" id="model-hint"></span>
+    <label><input type="checkbox" id="timestamps"> Timestamps</label>
+    <label title="Whisper can translate speech into English only"><input type="checkbox" id="translate"> Translate to English</label>
+  </section>
+
+  <div id="lang-warning" class="banner" hidden>Cantonese needs the <code>large-v3</code> or <code>large-v3-turbo</code> model. Choose one of them as the model, or pick another language.</div>
+
+  <div class="actions">
+    <button class="primary" id="start" disabled>Transcribe</button>
+    <button id="open-folder">Open transcripts folder</button>
+    <span class="spacer"></span>
+    <button class="ghost" id="clear-done">Clear finished</button>
+  </div>
+</main>
+
+<dialog id="viewer">
+  <div class="dlg-head">
+    <h2 id="viewer-title"></h2>
+    <button id="viewer-copy">Copy</button>
+    <button id="viewer-download">Download .txt</button>
+    <button class="ghost" id="viewer-close">Close</button>
+  </div>
+  <pre id="viewer-text"></pre>
+</dialog>
+
+<script>
+const LANGUAGES = new Map({{ languages|tojson }});   // code -> name, in display order
+const MODEL_HINTS = {
+  "tiny": "Fastest, rough accuracy · 75 MB download",
+  "base": "Very fast, basic accuracy · 145 MB download",
+  "small": "Good balance · 480 MB download",
+  "medium": "More accurate, slower · 1.5 GB download",
+  "large-v3-turbo": "Almost as accurate as large-v3, much faster · 1.6 GB download · can't translate",
+  "large-v3": "Most accurate, slowest · 3 GB download",
+};
+const STATUS = {
+  draft: "", queued: "Waiting", downloading: "Downloading",
+  loading: "Loading model", transcribing: "Transcribing", done: "Done", error: "Failed",
+};
+const WORKING = ["downloading", "loading", "transcribing"];
+const $ = (s) => document.querySelector(s);
+const rowsEl = $("#rows");
+const rows = [];          // {el, jobId, status}
+const store = window.localStorage;
+
+// ------------------------------------------------------------------ settings
+const modelEl = $("#model"), tsEl = $("#timestamps"), trEl = $("#translate");
+if (store.model && MODEL_HINTS[store.model]) modelEl.value = store.model;
+tsEl.checked = store.timestamps === "1";
+trEl.checked = store.translate === "1";
+const showHint = () => $("#model-hint").textContent = MODEL_HINTS[modelEl.value] || "";
+showHint();
+modelEl.onchange = () => { store.model = modelEl.value; showHint(); refresh(); };
+tsEl.onchange = () => store.timestamps = tsEl.checked ? "1" : "0";
+trEl.onchange = () => store.translate = trEl.checked ? "1" : "0";
+
+// ------------------------------------------------------------------ rows
+const isUrl = (s) => /^https?:\/\/\S+$/i.test(s.trim());
+
+function makeRow(url = "", lang = store.lang || "tr") {
+  const li = document.createElement("li");
+  li.className = "row";
+  li.innerHTML = `
+    <span class="num"></span>
+    <div><input class="url" type="url" placeholder="Paste a YouTube link" spellcheck="false"><div class="sub"></div></div>
+    <select class="lang">${[...LANGUAGES].map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+    <div class="status"><div class="label"></div><div class="bar"><i></i></div></div>
+    <div class="row-actions"></div>`;
+  const row = { el: li, jobId: null, status: "draft" };
+  const input = li.querySelector(".url"), select = li.querySelector(".lang");
+  input.value = url;
+  select.value = LANGUAGES.has(lang) ? lang : "auto";
+
+  input.addEventListener("paste", (e) => {
+    const text = (e.clipboardData || window.clipboardData).getData("text");
+    const links = text.split(/\s+/).filter(isUrl);
+    if (links.length > 1) {
+      e.preventDefault();
+      input.value = links[0];
+      let after = li;
+      for (const link of links.slice(1)) after = insertRowAfter(after, link, select.value);
+    }
+    setTimeout(refresh, 0);
+  });
+  input.addEventListener("input", () => { li.classList.remove("invalid"); refresh(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const i = rows.indexOf(row);
+      const next = rows[i + 1];
+      if (next && next.status === "draft") next.el.querySelector(".url").focus();
+    }
+  });
+  select.addEventListener("change", () => { store.lang = select.value; refresh(); });
+  rows.push(row);
+  rowsEl.appendChild(li);
+  renderActions(row);
+  return row;
+}
+
+function insertRowAfter(afterEl, url, lang) {
+  const row = makeRow(url, lang);
+  rows.splice(rows.indexOf(row), 1);
+  const i = rows.findIndex((r) => r.el === afterEl);
+  rows.splice(i + 1, 0, row);
+  afterEl.after(row.el);
+  return row.el;
+}
+
+function removeRow(row) {
+  rows.splice(rows.indexOf(row), 1);
+  row.el.remove();
+  refresh();
+}
+
+function draftRows() { return rows.filter((r) => r.status === "draft"); }
+
+function refresh() {
+  // Always keep one empty row at the end to paste into.
+  const last = rows[rows.length - 1];
+  if (!last || last.status !== "draft" || last.el.querySelector(".url").value.trim()) makeRow();
+  rows.forEach((r, i) => {
+    r.el.querySelector(".num").textContent = i + 1;
+    if (r.status === "draft") renderActions(r);
+  });
+  const n = draftRows().filter((r) => isUrl(r.el.querySelector(".url").value)).length;
+  // Cantonese only exists in the two large models; warn now instead of failing after the download.
+  const cantoneseProblem = !["large-v3", "large-v3-turbo"].includes(modelEl.value)
+    && draftRows().some((r) => r.el.querySelector(".lang").value === "yue");
+  $("#lang-warning").hidden = !cantoneseProblem;
+  const start = $("#start");
+  start.disabled = n === 0 || cantoneseProblem;
+  start.textContent = n > 1 ? `Transcribe ${n} videos` : "Transcribe";
+  $("#clear-done").hidden = !rows.some((r) => r.status === "done");
+}
+
+function button(label, title, onClick, cls = "icon") {
+  const b = document.createElement("button");
+  b.className = cls; b.textContent = label; b.title = title; b.onclick = onClick;
+  return b;
+}
+
+function renderActions(row) {
+  const box = row.el.querySelector(".row-actions");
+  box.innerHTML = "";
+  const s = row.status;
+  if (s === "done") {
+    box.append(button("View", "Show transcript", () => openViewer(row)));
+    box.append(button("⬇", "Download .txt", () => location.href = `/api/jobs/${row.jobId}/transcript?download=1`));
+  }
+  if (s === "error") box.append(button("Retry", "Try again", () => retry(row)));
+  const removable = s === "draft" ? row !== rows[rows.length - 1]
+                                  : ["queued", "done", "error"].includes(s);
+  if (removable) box.append(button("✕", "Remove", () => remove(row), "icon ghost"));
+}
+
+function applyJob(row, job) {
+  const el = row.el;
+  const prev = row.status;
+  row.jobId = job.id;
+  row.status = job.status;
+  const input = el.querySelector(".url"), select = el.querySelector(".lang");
+  input.value = job.url; input.disabled = true;
+  select.value = job.lang; select.disabled = true;
+  el.classList.toggle("done", job.status === "done");
+  el.classList.toggle("error", job.status === "error");
+  el.classList.toggle("working", WORKING.includes(job.status));
+  const sub = el.querySelector(".sub");
+  sub.textContent = job.status === "error" ? job.error : (job.title || "");
+  sub.title = sub.textContent;
+  let label = STATUS[job.status] || job.status;
+  if (job.progress != null && ["downloading", "transcribing"].includes(job.status)) label += ` ${Math.round(job.progress * 100)}%`;
+  if (job.status === "done" && job.language && job.lang === "auto") label += ` · ${job.language}`;
+  el.querySelector(".label").textContent = label;
+  const bar = el.querySelector(".bar");
+  bar.classList.toggle("indeterminate", job.progress == null);
+  bar.querySelector("i").style.width = job.progress == null ? "" : `${job.progress * 100}%`;
+  if (prev !== job.status) renderActions(row);
+}
+
+// ------------------------------------------------------------------ server calls
+async function start() {
+  const items = [], targets = [];
+  for (const r of draftRows()) {
+    const url = r.el.querySelector(".url").value.trim();
+    if (!url) continue;
+    if (!isUrl(url)) { r.el.classList.add("invalid"); continue; }
+    items.push({ url, lang: r.el.querySelector(".lang").value });
+    targets.push(r);
+  }
+  if (!items.length) return;
+  $("#start").disabled = true;
+  const res = await fetch("/api/jobs", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items, model: modelEl.value, timestamps: tsEl.checked, translate: trEl.checked }),
+  });
+  const data = await res.json();
+  data.jobs.forEach((job, i) => applyJob(targets[i], job));
+  refresh();
+}
+
+async function remove(row) {
+  if (row.jobId) {
+    const res = await fetch(`/api/jobs/${row.jobId}`, { method: "DELETE" });
+    if (!res.ok) return;
+  }
+  removeRow(row);
+}
+
+async function retry(row) {
+  await fetch(`/api/jobs/${row.jobId}/retry`, { method: "POST" });
+  poll();
+}
+
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const data = await (await fetch("/api/jobs")).json();
+    $("#device").hidden = false;
+    $("#device").classList.toggle("gpu", data.device.device === "cuda");
+    $("#device-name").textContent = data.device.device === "cuda" ? `${data.device.name} (GPU)` : "CPU";
+    $("#device-note").hidden = !data.device.note;
+    $("#device-note").textContent = data.device.note || "";
+    const seen = new Set();
+    for (const job of data.jobs) {
+      seen.add(job.id);
+      let row = rows.find((r) => r.jobId === job.id);
+      if (!row) {   // e.g. after a page reload: put finished/running jobs above the drafts
+        row = makeRow();
+        const firstDraft = rows.find((r) => r.status === "draft" && r !== row);
+        rows.splice(rows.indexOf(row), 1);
+        if (firstDraft) { rows.splice(rows.indexOf(firstDraft), 0, row); firstDraft.el.before(row.el); }
+        else rows.push(row);
+      }
+      applyJob(row, job);
+    }
+    rows.filter((r) => r.jobId && !seen.has(r.jobId)).forEach((r) => { rows.splice(rows.indexOf(r), 1); r.el.remove(); });
+    refresh();
+  } catch (e) { /* server stopped; try again next tick */ }
+  polling = false;
+}
+
+// ------------------------------------------------------------------ viewer
+async function openViewer(row) {
+  const text = await (await fetch(`/api/jobs/${row.jobId}/transcript`)).text();
+  $("#viewer-title").textContent = row.el.querySelector(".sub").textContent || "Transcript";
+  $("#viewer-text").textContent = text;
+  $("#viewer-download").onclick = () => location.href = `/api/jobs/${row.jobId}/transcript?download=1`;
+  $("#viewer").showModal();
+}
+$("#viewer-close").onclick = () => $("#viewer").close();
+$("#viewer-copy").onclick = async (e) => {
+  await navigator.clipboard.writeText($("#viewer-text").textContent);
+  e.target.textContent = "Copied"; setTimeout(() => e.target.textContent = "Copy", 1200);
+};
+
+// ------------------------------------------------------------------ buttons
+$("#start").onclick = start;
+$("#add-row").onclick = () => { const last = rows[rows.length - 1]; last.el.querySelector(".url").focus(); };
+$("#open-folder").onclick = () => fetch("/api/open-folder", { method: "POST" });
+$("#clear-done").onclick = async () => {
+  for (const r of rows.filter((r) => r.status === "done")) await remove(r);
+};
+
+refresh();
+rows[0].el.querySelector(".url").focus();
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

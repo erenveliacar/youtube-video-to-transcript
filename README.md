@@ -1,0 +1,392 @@
+# YouTube Video to Transcript
+
+Paste YouTube links, choose the spoken language, and get clean text transcripts. **No subtitles needed.**
+
+The app downloads each video's audio and transcribes it **on your own computer** with [Whisper](https://github.com/SYSTRAN/faster-whisper). No API keys, no accounts, no cloud, free.
+
+![Screenshot of the app](docs/screenshot.png)
+
+## Features
+
+- **Paste a list of links.** Paste one link per row, or paste many at once and each gets its own row.
+- **Language per video.** Choose from [100 languages](#supported-languages), or let Whisper detect it. Accuracy varies a lot by language, and only Turkish and English have been tested by the author.
+- **Works on any video.** Transcribes the audio itself, so it doesn't need YouTube captions.
+- **Runs locally.** Your audio and transcripts stay on your machine.
+- **Uses your GPU automatically.** Works with CUDA-capable (NVIDIA) GPUs and falls back to the CPU when there is none.
+- **Choose speed or accuracy.** Six Whisper models, from `tiny` to `large-v3`.
+- **Optional timestamps.** Get `[00:12:34]` before each line, so you can jump to that moment in the video.
+- **Translate to English.** Turn Turkish (or any other) speech into an English transcript.
+- **Keeps only the text.** Transcripts are saved in `transcripts/`. The audio is downloaded in the original format YouTube serves (no conversion, so no extra quality loss) and deleted automatically once its transcript is saved. If transcription fails, the audio stays in `audio/` so you can retry.
+- **Your own files too.** Transcribe audio or video files you already have (mp3, m4a, wav, mp4, ...) from the [command line](#command-line). Your files are never deleted.
+- **Command-line mode.** Use it from the terminal or in your own scripts.
+
+## Quick start
+
+1. **Clone the repository** (if you don't have Git, use **Code → Download ZIP** and unzip it instead; the folder is then called `youtube-video-to-transcript-main`):
+
+   ```bash
+   git clone https://github.com/erenveliacar/youtube-video-to-transcript.git
+   cd youtube-video-to-transcript
+   ```
+
+2. **Install Python 3.13** if you don't have it. See the section for your system below.
+
+3. **Start the app.** Run the command for your system in a terminal opened inside the project folder (the `cd` above puts you there).
+
+   Windows (PowerShell):
+
+   ```powershell
+   .\start.bat
+   ```
+
+   Ubuntu and macOS:
+
+   ```bash
+   ./start.sh
+   ```
+
+   Prefer no terminal? On Windows, double-click `start.bat`. On macOS, double-click `start.command`.
+
+The first start installs everything and takes a few minutes. After that the app opens in your browser.
+
+## Contents
+
+- [Windows 10 / 11](#windows-10--11)
+- [Ubuntu 24.04](#ubuntu-2404)
+- [macOS](#macos)
+- [Using the app](#using-the-app)
+- [Command line](#command-line)
+- [Choosing a model](#choosing-a-model)
+- [Supported languages](#supported-languages)
+- [Troubleshooting](#troubleshooting)
+- [Future work](#future-work)
+
+**What every system needs:** Python 3.10 to 3.14 (3.13 recommended; 3.15 is not supported yet), an internet connection, and 0.5–3 GB of free disk space for the Whisper model, which downloads automatically the first time you use it. A GPU is optional, but makes transcription many times faster. It must be a CUDA-capable NVIDIA GPU (AMD, Intel and Apple GPUs are not supported), and what matters most is its video memory (VRAM): about 6 GB or more for the default `large-v3` model. With less VRAM, choose a smaller model (see [Choosing a model](#choosing-a-model)). Without a compatible GPU (for example on a Mac), the app runs on the CPU. It works, but more slowly. Everything else, including the JavaScript runtime that YouTube downloads need, is installed into the app's own folder. You don't need to install CUDA or ffmpeg.
+
+---
+
+## Windows 10 / 11
+
+### 1. Prerequisites (Windows)
+
+1. **Python 3.13.** Download it from [python.org/downloads](https://www.python.org/downloads/) and, in the installer, tick **Add python.exe to PATH**. Or install it from a terminal:
+
+   ```powershell
+   winget install Python.Python.3.13
+   ```
+
+2. **NVIDIA GPU only:** install the latest driver from [nvidia.com/drivers](https://www.nvidia.com/drivers). Then open a new terminal and run `nvidia-smi`. If it prints your GPU, you're ready.
+
+3. **Microsoft Visual C++ Runtime.** Most PCs already have it. If `start.bat` says it is missing, install it from [aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe) or with `winget install Microsoft.VCRedist.2015+.x64`.
+
+4. **The Windows page file must be on** (it is by default). If it was turned off, transcription fails with "bad allocation". See [Troubleshooting](#troubleshooting).
+
+### 2. Install (Windows)
+
+Get the project (see [Quick start](#quick-start)), then double-click `start.bat` in File Explorer. Or, in PowerShell inside the project folder:
+
+```powershell
+.\start.bat
+```
+
+The first run creates a virtual environment in `.venv` and installs everything. This takes a few minutes. With an NVIDIA GPU, it also downloads the NVIDIA libraries the app needs (cuBLAS and cuDNN, about 1.3 GB) into the app's own folder. When it is done, the app opens in your browser.
+
+### 3. Run (Windows)
+
+Double-click `start.bat` (or run `.\start.bat` in the project folder). The app opens in your browser at <http://127.0.0.1:8765>.
+
+- Keep the black window that opens with it open while you use the app. Close it, or press `Ctrl+C` in it, to stop the app.
+- When the app uses the GPU, the page shows *Running on NVIDIA … (GPU)*.
+- If the app is already running, starting it again just opens the existing page instead of a second copy, so two transcriptions never share the GPU.
+- To force the CPU even when a GPU is available, run this in PowerShell: `$env:TRANSCRIPT_DEVICE="cpu"; .\start.bat`
+
+Tested on Windows 11 with an RTX 4060 Laptop GPU and Python 3.13: `large-v3` transcribes a 10-minute Turkish video in about 30 seconds.
+
+---
+
+## Ubuntu 24.04
+
+### 1. Prerequisites (Ubuntu)
+
+1. **Python and venv.** Ubuntu 24.04 comes with Python 3.12, which works. Add the virtual-environment module:
+
+   ```bash
+   sudo apt update
+   sudo apt install -y python3 python3-venv
+   ```
+
+2. **NVIDIA GPU only:** check that the driver works:
+
+   ```bash
+   nvidia-smi
+   ```
+
+   If it prints your GPU, you're ready. Otherwise, install the driver and restart the computer:
+
+   ```bash
+   sudo ubuntu-drivers install
+   sudo reboot
+   ```
+
+### 2. Install (Ubuntu)
+
+Get the project (see [Quick start](#quick-start)), open a terminal in the project folder, and run:
+
+```bash
+./start.sh
+```
+
+The first run creates a virtual environment in `.venv` and installs everything. This takes a few minutes. With an NVIDIA GPU, it also installs the one NVIDIA library the app needs (cuBLAS) into the app's own folder. When it is done, the app opens in your browser.
+
+Optional: add the app to your app menu, so you can start it without a terminal:
+
+```bash
+./start.sh --install-shortcut
+```
+
+### 3. Run (Ubuntu)
+
+```bash
+./start.sh
+```
+
+in the project folder, or search for *YouTube Video to Transcript* in the app menu if you added the shortcut. The app opens in your browser at <http://127.0.0.1:8765>.
+
+- Keep the terminal open while you use the app. Press `Ctrl+C` in it to stop the app.
+- When the app uses the GPU, the page shows *Running on NVIDIA … (GPU)*.
+- If the app is already running, starting it again just opens the existing page instead of a second copy.
+- To force the CPU even when a GPU is available: `TRANSCRIPT_DEVICE=cpu ./start.sh`
+
+Tested on Ubuntu 24.04 with an RTX 4060 Laptop GPU: `large-v3` transcribes a 10-minute Turkish video in about 30 seconds, and a 25-minute video in about one minute.
+
+---
+
+## macOS
+
+> **Note:** on a Mac the app runs on the **CPU only**. Macs do have a GPU, but the Whisper engine this app uses ([faster-whisper](https://github.com/SYSTRAN/faster-whisper)) can use NVIDIA GPUs and does not support Apple's GPU. It works, but it is much slower: on an Apple M1, the `small` model needs about 3.5 minutes for a 10-minute video, while an RTX 4060 Laptop GPU does the same video with the more accurate `large-v3` model in about 30 seconds. For many or long videos, a PC with an NVIDIA GPU is a better choice. Apple GPU support is planned, see [Future work](#future-work).
+
+### 1. Prerequisites (macOS)
+
+1. **Homebrew**, the package manager for macOS. If you don't have it, follow the one-line install at [brew.sh](https://brew.sh).
+
+2. **Python 3.13:**
+
+   ```bash
+   brew install python@3.13
+   ```
+
+### 2. Install (macOS)
+
+Get the project (see [Quick start](#quick-start)), open Terminal in the project folder, and run:
+
+```bash
+./start.sh
+```
+
+The first run creates a virtual environment in `.venv` and installs everything. This takes a few minutes. When it is done, the app opens in your browser.
+
+### 3. Run (macOS)
+
+```bash
+./start.sh
+```
+
+in the project folder, or double-click `start.command` in Finder. The app opens in your browser at <http://127.0.0.1:8765>.
+
+- Keep the Terminal window open while you use the app. Press `Ctrl+C` in it to stop the app.
+- The page shows *Running on CPU*. That is expected on a Mac.
+- The default model on a Mac is `small`, the practical choice for the CPU. Bigger models are more accurate but take several times longer.
+- Plug a MacBook into power for long videos. Transcription keeps the processor fully busy, and the Mac gets warm.
+
+---
+
+## Using the app
+
+1. Paste a YouTube link into the empty row. A new empty row appears below it.
+2. Pick the spoken language next to each link, or **Auto-detect**. The list has [100 languages](#supported-languages): click it and type the first letters of a name to jump to it.
+3. Choose a model, and turn on timestamps or translation if you want them.
+4. Click **Transcribe**.
+
+Videos are processed one at a time, and each row shows its progress. When a row says **Done**, you can:
+
+- click **View** to read the transcript, or copy it,
+- click **⬇** to download it as a `.txt` file,
+- click **Open transcripts folder** to see all the files.
+
+You can keep adding links while others are being processed. Only individual video links work; playlist and channel links are refused.
+
+Each transcript is a UTF-8 text file in `transcripts/`, named after the video:
+
+```
+Title: How to Start Training
+Source: https://www.youtube.com/watch?v=VIDEO_ID
+Language: tr
+Model: large-v3
+Date: 2026-12-21
+----------------------------------------
+
+[00:00:00] Hello everyone, welcome to another video.
+[00:00:04] Today we're talking about ...
+```
+
+## Command line
+
+Run `start.bat` or `./start.sh` once first, so the virtual environment exists. Then, in a terminal opened in the project folder, use the Python inside it: `.venv/bin/python` on Ubuntu and macOS, `.venv\Scripts\python` on Windows.
+
+Examples for Ubuntu and macOS:
+
+```bash
+# Download and transcribe (the downloaded audio is deleted afterwards)
+.venv/bin/python transcript.py run "https://www.youtube.com/watch?v=VIDEO_ID" --lang tr
+
+# Several videos, English, with timestamps
+.venv/bin/python transcript.py run URL1 URL2 URL3 --lang en --timestamps
+
+# Only download the audio (kept in audio/)
+.venv/bin/python transcript.py download URL1 URL2
+
+# Only transcribe audio or video files you already have (mp3, m4a, wav, webm, mp4, ...)
+# Your own files are never deleted.
+.venv/bin/python transcript.py transcribe my-recording.m4a --lang tr --model medium
+```
+
+<details>
+<summary>Windows (PowerShell)</summary>
+
+```powershell
+# Download and transcribe (the downloaded audio is deleted afterwards)
+.venv\Scripts\python transcript.py run "https://www.youtube.com/watch?v=VIDEO_ID" --lang tr
+
+# Several videos, English, with timestamps
+.venv\Scripts\python transcript.py run URL1 URL2 URL3 --lang en --timestamps
+
+# Only download the audio (kept in audio/)
+.venv\Scripts\python transcript.py download URL1 URL2
+
+# Only transcribe audio or video files you already have (mp3, m4a, wav, webm, mp4, ...)
+# Your own files are never deleted.
+.venv\Scripts\python transcript.py transcribe my-recording.m4a --lang tr --model medium
+```
+
+</details>
+
+| Option | Meaning |
+| --- | --- |
+| `--lang CODE` | Spoken language: a code such as `tr`, `en`, `de` or `ja`, or `auto` (default: `auto`). All codes are in [Supported languages](#supported-languages) |
+| `--model NAME` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, `large-v3` (default: `large-v3` on a GPU, `small` on CPU) |
+| `--timestamps` | Add `[hh:mm:ss]` before each line |
+| `--translate` | Translate the speech into English |
+
+## Choosing a model
+
+Bigger models are more accurate but slower. Each model is downloaded once and then reused.
+
+| Model | Download | Speed | Accuracy |
+| --- | --- | --- | --- |
+| `tiny` | 75 MB | fastest | rough |
+| `base` | 145 MB | very fast | basic |
+| `small` | 480 MB | fast | good (default on CPU) |
+| `medium` | 1.5 GB | slower | very good |
+| `large-v3-turbo` | 1.6 GB | fast | close to `large-v3`, but can't translate |
+| `large-v3` | 3 GB | slowest | best (default on GPU) |
+
+On a GPU with enough video memory, even `large-v3` is fast, because several pieces of audio are processed at once. On a CPU, `small` is the practical choice: a 10-minute video takes a few minutes and keeps the processor fully busy. For Turkish, the larger models noticeably reduce mistakes in names and technical terms. Cantonese works only with `large-v3` and `large-v3-turbo`; the smaller models don't know it.
+
+## Supported languages
+
+The app supports the 100 languages that Whisper can transcribe. Pick one next to each link, or choose **Auto-detect**. In the command line, use the code with `--lang`, for example `--lang de`. Accuracy varies a lot by language, and only Turkish and English have been tested by the author. Cantonese (`yue`) works only with the `large-v3` and `large-v3-turbo` models.
+
+<details>
+<summary>Show all 100 languages</summary>
+
+| Code | Language | Code | Language | Code | Language |
+| --- | --- | --- | --- | --- | --- |
+| `af` | Afrikaans | `haw` | Hawaiian | `pt` | Portuguese |
+| `sq` | Albanian | `he` | Hebrew | `pa` | Punjabi |
+| `am` | Amharic | `hi` | Hindi | `ro` | Romanian |
+| `ar` | Arabic | `hu` | Hungarian | `ru` | Russian |
+| `hy` | Armenian | `is` | Icelandic | `sa` | Sanskrit |
+| `as` | Assamese | `id` | Indonesian | `sr` | Serbian |
+| `az` | Azerbaijani | `it` | Italian | `sn` | Shona |
+| `ba` | Bashkir | `ja` | Japanese | `sd` | Sindhi |
+| `eu` | Basque | `jw` | Javanese | `si` | Sinhala |
+| `be` | Belarusian | `kn` | Kannada | `sk` | Slovak |
+| `bn` | Bengali | `kk` | Kazakh | `sl` | Slovenian |
+| `bs` | Bosnian | `km` | Khmer | `so` | Somali |
+| `br` | Breton | `ko` | Korean | `es` | Spanish |
+| `bg` | Bulgarian | `lo` | Lao | `su` | Sundanese |
+| `my` | Burmese | `la` | Latin | `sw` | Swahili |
+| `yue` | Cantonese | `lv` | Latvian | `sv` | Swedish |
+| `ca` | Catalan | `ln` | Lingala | `tl` | Tagalog |
+| `zh` | Chinese | `lt` | Lithuanian | `tg` | Tajik |
+| `hr` | Croatian | `lb` | Luxembourgish | `ta` | Tamil |
+| `cs` | Czech | `mk` | Macedonian | `tt` | Tatar |
+| `da` | Danish | `mg` | Malagasy | `te` | Telugu |
+| `nl` | Dutch | `ms` | Malay | `th` | Thai |
+| `en` | English | `ml` | Malayalam | `bo` | Tibetan |
+| `et` | Estonian | `mt` | Maltese | `tr` | Turkish |
+| `fo` | Faroese | `mi` | Maori | `tk` | Turkmen |
+| `fi` | Finnish | `mr` | Marathi | `uk` | Ukrainian |
+| `fr` | French | `mn` | Mongolian | `ur` | Urdu |
+| `gl` | Galician | `ne` | Nepali | `uz` | Uzbek |
+| `ka` | Georgian | `no` | Norwegian | `vi` | Vietnamese |
+| `de` | German | `nn` | Norwegian Nynorsk | `cy` | Welsh |
+| `el` | Greek | `oc` | Occitan | `yi` | Yiddish |
+| `gu` | Gujarati | `ps` | Pashto | `yo` | Yoruba |
+| `ht` | Haitian Creole | `fa` | Persian |  |  |
+| `ha` | Hausa | `pl` | Polish |  |  |
+
+</details>
+
+## Troubleshooting
+
+**Both systems**
+
+- **A download fails with "Sign in to confirm" or "unavailable".** YouTube often changes how it serves videos. Update the downloader and try again:
+  - Windows: `.venv\Scripts\python -m pip install -U yt-dlp`
+  - Ubuntu, macOS: `.venv/bin/python -m pip install -U yt-dlp`
+- **A download fails with "HTTP Error 403: Forbidden".** YouTube requires a JavaScript runtime. The app installs one (Deno) automatically. If it is missing, reinstall it:
+  - Windows: `.venv\Scripts\python -m pip install -U deno "yt-dlp[default]"`
+  - Ubuntu, macOS: `.venv/bin/python -m pip install -U deno "yt-dlp[default]"`
+- **"This link is a playlist or channel."** Only individual video links are supported. Open the video and copy its own link.
+- **The page says *Running on CPU* even though you have an NVIDIA GPU.** Run `nvidia-smi`. If it fails, install the driver (see the prerequisites for your system), restart the computer, and start the app again.
+- **A laptop is slow on the GPU.** Plug it into power. On battery, laptop GPUs run at a fraction of their speed.
+- **The first video takes a long time to start.** The Whisper model is downloading. This happens only once per model.
+- **Something is broken after an update.** Delete the `.venv` folder and start the app again. It reinstalls everything.
+
+**Windows**
+
+- **"Python 3.10 to 3.14 is required".** Install Python 3.13 (see [prerequisites](#1-prerequisites-windows)), then open a new terminal or double-click `start.bat` again.
+- **Transcription fails with "bad allocation" or another out-of-memory error, even though memory looks free.** The Windows page file is probably turned off. Open *View advanced system settings* → *Performance* → *Settings* → *Advanced* → *Virtual memory* → *Change*, tick *Automatically manage paging file size for all drives*, and restart the computer.
+- **The project is inside a OneDrive folder.** OneDrive will try to upload the large `.venv` folder (over 2 GB with GPU support). Keep the project in a folder outside OneDrive, for example `C:\Users\<you>\youtube-video-to-transcript`.
+
+**Ubuntu**
+
+- **"Could not create the virtual environment".** Install the venv module: `sudo apt install python3-venv`, then run `./start.sh` again.
+- **`./start.sh: Permission denied`.** Make it executable: `chmod +x start.sh`.
+
+**macOS**
+
+- **"start.command cannot be opened because it is from an unidentified developer".** Right-click `start.command`, choose **Open**, then **Open** again. Or start the app from Terminal with `./start.sh`.
+- **`./start.sh: Permission denied`.** Make it executable: `chmod +x start.sh start.command`.
+
+## Future work
+
+**Apple GPU support on macOS.** Today the Mac version runs on the CPU only (see the [macOS note](#macos)). Apple Silicon Macs have a capable GPU, and other Whisper engines can use it: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Metal) and [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) (Apple's MLX). The plan:
+
+1. Time the same video on an Apple M1 with faster-whisper (CPU), whisper.cpp and mlx-whisper.
+2. If the GPU engines are clearly faster, add one of them as the Mac engine. Windows and Ubuntu keep using faster-whisper.
+
+**Drag and drop your own files in the app.** Today, audio and video files can only be transcribed from the [command line](#command-line). The plan is to let you drop files onto the page, as a new kind of row next to the YouTube links. Large video files should not be copied needlessly, so the app will read them in place where it can. Browsers hide a dropped file's real location, so this needs either a file picker on the app's side or a "path to file" field. Which one is best will be decided when it is built.
+
+**Download the next video while the current one is being transcribed.** Today each link is handled completely (download, then transcription) before the next one starts. Downloading uses the network and transcribing uses the GPU or CPU, so they can overlap, like the stages of a pipeline in a processor. While video 1 is transcribed, video 2 would already be downloading. Transcriptions would still run one at a time, so the GPU is never shared. This saves the most time on a fast GPU, where the download is a large part of the total time.
+
+**Transcribe several videos at the same time on a big GPU.** Videos are transcribed one at a time on purpose: the GPU is already busy with one video, and two big models at once can run out of video memory. On a GPU with plenty of free memory, running two or more videos in parallel might still be faster, especially with the smaller models. The plan is to measure first: check how much video memory the chosen model needs, check how much is free, and test whether parallel runs really finish sooner than one after another. Only if they do, the app would start extra videos when the memory allows it and fall back to one at a time otherwise.
+
+## Legal
+
+Only download and transcribe content you have the right to use, and respect YouTube's Terms of Service and the creators' copyright. This tool is meant for personal research, accessibility, and note-taking.
+
+## License
+
+[MIT](LICENSE)
