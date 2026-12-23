@@ -344,11 +344,15 @@ def transcribe(audio_path, lang="auto", model_name=None, translate=False,
     ]
     out = out_dir / (audio_path.stem + ".txt")
     number = 2
-    while not overwrite and out.exists():
-        out = out_dir / f"{audio_path.stem} ({number}).txt"
-        number += 1
-    out.write_text("\n".join(header + lines) + "\n", encoding="utf-8")
-    return out, info.language
+    while True:
+        try:
+            # "x" fails if the file exists, also when another transcription has created it just now.
+            with open(out, "w" if overwrite else "x", encoding="utf-8") as f:
+                f.write("\n".join(header + lines) + "\n")
+            return out, info.language
+        except FileExistsError:
+            out = out_dir / f"{audio_path.stem} ({number}).txt"
+            number += 1
 
 
 # ---------------------------------------------------------------- command line
