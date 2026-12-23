@@ -163,7 +163,7 @@ const MODEL_HINTS = {
   "large-v3": "Most accurate, slowest · 3 GB download",
 };
 const STATUS = {
-  draft: "", copying: "Copying", queued: "Waiting", downloading: "Downloading",
+  draft: "", copying: "Copying", queued: "Waiting", downloading: "Downloading", downloaded: "Downloaded, waiting",
   loading: "Loading model", transcribing: "Transcribing", done: "Done", error: "Failed",
 };
 const WORKING = ["copying", "downloading", "loading", "transcribing"];
@@ -308,7 +308,7 @@ function renderActions(row) {
   }
   if (s === "error") box.append(button("Retry", "Try again", () => retry(row)));
   const removable = s === "draft" ? row !== rows[rows.length - 1]
-                                  : ["copying", "queued", "done", "error"].includes(s);
+                                  : ["copying", "queued", "downloaded", "done", "error"].includes(s);
   if (removable) box.append(button("✕", "Remove", () => remove(row), "icon ghost"));
 }
 
@@ -327,6 +327,7 @@ function applyJob(row, job) {
   sub.textContent = job.status === "error" ? job.error : (job.title || "");
   sub.title = sub.textContent;
   let label = STATUS[job.status] || job.status;
+  if (job.status === "downloaded" && !isUrl(job.url)) label = STATUS.queued;   // a file is not downloaded
   if (job.progress != null && ["copying", "downloading", "transcribing"].includes(job.status)) label += ` ${Math.round(job.progress * 100)}%`;
   if (job.status === "done" && job.language && job.lang === "auto") label += ` · ${job.language}`;
   el.querySelector(".label").textContent = label;
