@@ -4,11 +4,14 @@
 Run:  python app.py   (opens http://127.0.0.1:8765 in your browser)
 """
 import logging
+import os
 import platform
 import queue
 import socket
 import subprocess
+import sys
 import threading
+import time
 import uuid
 import webbrowser
 from pathlib import Path
@@ -18,6 +21,7 @@ from flask import Flask, Response, abort, jsonify, render_template, request
 import transcript as core
 
 app = Flask(__name__)
+app.config["PARALLEL"] = False  # experimental (--parallel): may a second video be transcribed at the same time?
 
 jobs = {}          # job id -> job dict
 order = []         # job ids in the order they were added
@@ -45,6 +49,49 @@ def _fail(job_id, error):
 def _downloaded_job():
     """The next job whose audio waits for its transcription, or None. Call this with the lock held."""
     return next((jobs[i] for i in order if jobs[i]["status"] == "downloaded"), None)
+
+
+def _running_jobs():
+    """The jobs that are being transcribed. Call this with the lock held."""
+    return [j for j in jobs.values() if j["status"] in ("loading", "transcribing")]
+
+
+def _startable_job():
+    """The next downloaded job if it may be transcribed now, or None. Call this with the lock held."""
+    job, running = _downloaded_job(), _running_jobs()
+    if not running:
+        return job
+    # A second one at the same time: only with --parallel, never on the CPU, and only with the same model, which
+    # must be loaded already.
+    if (job and app.config["PARALLEL"] and core.device_info()["device"] == "cuda" and len(running) == 1
+            and running[0]["status"] == "transcribing" and running[0]["model"] == job["model"]):
+        return job
+    return None
+
+
+def _take_job():
+    """Wait until the next downloaded job may be transcribed, and mark it as started."""
+    enough_memory_for = None
+    while True:
+        with lock:
+            job = changed.wait_for(_startable_job)
+            if not _running_jobs() or enough_memory_for == job["id"]:
+                job["status"] = "loading"
+                changed.notify_all()  # stage 1 may download the next video now
+                return dict(job)
+        # It would be the second one at the same time. Asking the GPU takes a moment, so the lock is not held.
+        if core.free_gpu_memory() >= core.PARALLEL_FREE_MB[job["model"]]:
+            enough_memory_for = job["id"]
+        else:
+            time.sleep(10)
+
+
+def _stop_parallel(error):
+    """Go back to one video at a time until the app is started again."""
+    app.config["PARALLEL"] = False
+    core.device_info()["note"] = ("Transcribing two videos at the same time was switched off after an error. "
+                                  f"Videos are transcribed one at a time again. ({error})")
+    print(f"Error, back to one video at a time: {error}", file=sys.stderr)
 
 
 def _delete_audio(job):
@@ -81,27 +128,32 @@ def _download_worker():
 
 
 def _transcribe_worker():
-    """Stage 2: transcribe the downloaded audio, strictly one video at a time: the GPU is never shared."""
+    """Stage 2: transcribe the downloaded audio, strictly one video at a time: the GPU is never shared.
+
+    With the experimental --parallel there are two of these workers. See _startable_job for the conditions.
+    """
     while True:
-        with lock:
-            job = dict(changed.wait_for(_downloaded_job))
-            job_id = job["id"]
-            jobs[job_id]["status"] = "loading"
-            changed.notify_all()  # stage 1 may download the next video now
+        job = _take_job()
+        job_id = job["id"]
+        parallel = app.config["PARALLEL"]
         try:
-            core.get_model(job["model"])
+            core.get_model(job["model"], workers=2 if parallel else 1)
             _update(job_id, status="transcribing", progress=0)
             out, language = core.transcribe(
                 job["audio"], job["lang"], job["model"], job["translate"], job["timestamps"],
                 title=job["title"], source=job["url"],
-                on_progress=lambda f: _update(job_id, progress=f),
+                on_progress=lambda f: _update(job_id, progress=f), gpu_fallback=not parallel,
             )
             # The downloaded audio is only an intermediate file: remove it once the transcript exists.
             with lock:
                 _delete_audio(job)
             _update(job_id, status="done", progress=1, language=language, file=str(out))
         except Exception as e:  # keep the worker alive
-            _fail(job_id, e)
+            if parallel and isinstance(e, (RuntimeError, MemoryError)):  # for example out of memory
+                _stop_parallel(e)
+                _update(job_id, status="downloaded", progress=None)  # once more, but alone
+            else:
+                _fail(job_id, e)
 
 
 def _public(job):
@@ -120,7 +172,8 @@ def list_jobs():
     with lock:
         return jsonify({
             "jobs": [_public(jobs[i]) for i in order if i in jobs],
-            "device": {k: core.device_info()[k] for k in ("device", "name", "note")},
+            "device": {**{k: core.device_info()[k] for k in ("device", "name", "note")},
+                       "parallel": app.config["PARALLEL"]},
         })
 
 
@@ -249,6 +302,10 @@ def main():
     p = argparse.ArgumentParser(description="Start the web interface.")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    p.add_argument("--parallel", action="store_true",
+                   default=os.environ.get("TRANSCRIPT_PARALLEL", "").lower() in ("on", "1", "2", "true", "yes"),
+                   help="experimental: transcribe a second video at the same time if an NVIDIA GPU has enough free "
+                        "memory (the same as TRANSCRIPT_PARALLEL=on)")
     args = p.parse_args()
 
     # Only one copy may run, so two transcriptions never share the GPU at the same time.
@@ -264,8 +321,14 @@ def main():
     print(f"\n  Running on: {dev['name']}", flush=True)
     if dev["note"]:
         print(f"  Note: {dev['note']}", flush=True)
+    if args.parallel:
+        app.config["PARALLEL"] = dev["device"] == "cuda"
+        print("  Experimental: two videos at the same time when the GPU has enough free memory."
+              if app.config["PARALLEL"] else
+              "  Note: two videos at the same time need an NVIDIA GPU, so it is one at a time.", flush=True)
     threading.Thread(target=_download_worker, daemon=True).start()
-    threading.Thread(target=_transcribe_worker, daemon=True).start()
+    for _ in range(2 if app.config["PARALLEL"] else 1):
+        threading.Thread(target=_transcribe_worker, daemon=True).start()
     port = _free_port(args.port)
     url = f"http://127.0.0.1:{port}"
     logging.getLogger("werkzeug").setLevel(logging.ERROR)

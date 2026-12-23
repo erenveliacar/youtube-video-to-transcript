@@ -51,6 +51,13 @@ LANGUAGES = {
 }
 MODELS = ["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
 GPU_BATCH_SIZE = 8
+# Experimental, off by default (app.py --parallel): the free video memory in MB that the GPU must report before
+# a second transcription starts next to a running one. It must be enough for the work of both, because the first
+# one may only have loaded the model so far. These are the amounts that the original Whisper project lists for a
+# whole separate run of each model. Here both share one loaded model, so there should be some reserve. They have
+# not been checked with a real GPU yet.
+PARALLEL_FREE_MB = {"tiny": 1000, "base": 1000, "small": 2000, "medium": 5000,
+                    "large-v3-turbo": 6000, "large-v3": 10000}
 
 _models = {}
 _device = None
@@ -114,6 +121,16 @@ def _gpu_name():
         return None
 
 
+def free_gpu_memory():
+    """Free video memory in MB, or 0 if it is unknown. With several GPUs, that of the fullest one."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10)
+        return min(int(number) for number in out.stdout.split())
+    except Exception:
+        return 0
+
+
 def device_info():
     """Pick the device once: an NVIDIA GPU if usable, otherwise the CPU."""
     global _device
@@ -148,8 +165,11 @@ def _use_cpu_instead(error):
     print(f"GPU failed, using CPU: {error}", file=sys.stderr)
 
 
-def get_model(name=None):
-    """Load a Whisper model once and reuse it. The first use downloads it."""
+def get_model(name=None, workers=1):
+    """Load a Whisper model once and reuse it. The first use downloads it.
+
+    workers=2 loads it for two transcriptions at the same time (only on a GPU).
+    """
     from faster_whisper import WhisperModel
 
     name = name or default_model()
@@ -157,7 +177,8 @@ def get_model(name=None):
     key = (name, dev["device"])
     if key not in _models:
         try:
-            _models[key] = WhisperModel(name, device=dev["device"], compute_type=dev["compute_type"])
+            _models[key] = WhisperModel(name, device=dev["device"], compute_type=dev["compute_type"],
+                                        num_workers=workers if dev["device"] == "cuda" else 1)
         except RuntimeError as e:
             if dev["device"] != "cuda":
                 raise
@@ -242,10 +263,12 @@ def _run_whisper(audio_path, model_name, lang, task, timestamps, batched, on_pro
 
 
 def transcribe(audio_path, lang="auto", model_name=None, translate=False,
-               timestamps=False, out_dir=OUT_DIR, title=None, source=None, on_progress=None):
+               timestamps=False, out_dir=OUT_DIR, title=None, source=None, on_progress=None,
+               gpu_fallback=True):
     """Transcribe one audio file to a .txt file.
 
     on_progress(fraction) is called as transcription advances.
+    gpu_fallback=False raises GPU errors instead of trying again without batching or on the CPU.
     Returns (txt_path, detected_language).
     """
     audio_path = Path(audio_path)
@@ -264,7 +287,7 @@ def transcribe(audio_path, lang="auto", model_name=None, translate=False,
         # On a GPU, several pieces of audio are processed at once (much faster).
         lines, info = _run_whisper(audio_path, model_name, lang, task, timestamps, on_gpu, on_progress)
     except RuntimeError as e:
-        if not on_gpu:
+        if not on_gpu or not gpu_fallback:
             raise
         if "out of memory" in str(e).lower():
             print("GPU memory is full, retrying without batching...", file=sys.stderr)
