@@ -7,18 +7,25 @@ Usage:
   python transcript.py transcribe FILE [FILE ...] --lang en   (mp3, m4a, wav, webm, mp4, ...)
 
 Uses an NVIDIA GPU automatically when one is available (set TRANSCRIPT_DEVICE=cpu to force the CPU).
+Experimental: TRANSCRIPT_ENGINE=whisper.cpp uses the GPU of a Mac with Apple Silicon (see README.md).
 Tip: run `python app.py` for the web interface.
 """
 import argparse
 import ctypes
 import ctypes.util
 import datetime as dt
+import json
 import os
+import platform
+import re
 import shutil
 import subprocess
 import sys
 import sysconfig
+import tempfile
+import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 BASE_DIR = Path(__file__).resolve().parent
 AUDIO_DIR = BASE_DIR / "audio"
@@ -103,6 +110,11 @@ def _load_cuda_libraries():
     return ctypes.util.find_library("cublas") is not None
 
 
+def _whisper_cpp():
+    """The path of whisper.cpp's program, or None. It is the experimental engine for the Apple GPU."""
+    return shutil.which("whisper-cli", path=os.environ.get("PATH", "") + os.pathsep + "/opt/homebrew/bin")
+
+
 def _gpu_name():
     if not shutil.which("nvidia-smi"):
         return None
@@ -122,6 +134,17 @@ def device_info():
     _device = {"device": "cpu", "compute_type": "int8", "name": "CPU", "note": None}
     if os.environ.get("TRANSCRIPT_DEVICE", "auto").lower() == "cpu":
         return _device
+    if os.environ.get("TRANSCRIPT_ENGINE"):  # experimental, off by default
+        if (os.environ["TRANSCRIPT_ENGINE"].lower() != "whisper.cpp"
+                or sys.platform != "darwin" or platform.machine() != "arm64"):
+            _device["note"] = ("TRANSCRIPT_ENGINE is ignored. It can only be whisper.cpp, "
+                               "and only on a Mac with Apple Silicon (M1 or newer).")
+        elif _whisper_cpp():
+            _device = {"device": "metal", "compute_type": None, "name": "Apple GPU (experimental)", "note": None}
+            return _device
+        else:
+            _device["note"] = ("whisper.cpp is not installed, so the CPU is used. "
+                               "Install it with: brew install whisper-cpp")
     try:
         import ctranslate2
         gpus = ctranslate2.get_cuda_device_count()
@@ -130,7 +153,7 @@ def device_info():
     if gpus > 0:
         if _load_cuda_libraries():
             _device = {"device": "cuda", "compute_type": "float16",
-                       "name": _gpu_name() or "NVIDIA GPU", "note": None}
+                       "name": _gpu_name() or "NVIDIA GPU", "note": _device["note"]}
         else:
             _device["note"] = ("An NVIDIA GPU was found but its libraries are missing, so the CPU is used. "
                                "Install them with: pip install -r requirements-gpu.txt")
@@ -155,6 +178,9 @@ def get_model(name=None):
     name = name or default_model()
     dev = device_info()
     key = (name, dev["device"])
+    if dev["device"] == "metal" and key not in _models:  # whisper.cpp loads the model itself, it needs the file
+        from huggingface_hub import hf_hub_download
+        _models[key] = hf_hub_download("ggerganov/whisper.cpp", f"ggml-{name}.bin")
     if key not in _models:
         try:
             _models[key] = WhisperModel(name, device=dev["device"], compute_type=dev["compute_type"])
@@ -218,8 +244,70 @@ def _timestamp(seconds):
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+def _save_speech(audio_path, wav_path):
+    """Save the parts with speech as a WAV file that whisper.cpp can read. The usual engine skips silence as well.
+
+    Returns a function that turns a time in the WAV file into the time in the original, or None without speech.
+    """
+    import numpy as np
+    from faster_whisper.audio import decode_audio
+    from faster_whisper.vad import SpeechTimestampsMap, collect_chunks, get_speech_timestamps
+
+    audio = decode_audio(str(audio_path))
+    speech = get_speech_timestamps(audio)
+    samples = np.concatenate(collect_chunks(audio, speech)[0])
+    with wave.open(str(wav_path), "wb") as f:
+        f.setparams((1, 2, 16000, 0, "NONE", None))
+        f.writeframes((samples * 32768).astype("<i2").tobytes())
+    return SpeechTimestampsMap(speech, 16000).get_original_time if speech else None
+
+
+def _run_whisper_cpp(audio_path, model_file, lang, task, timestamps, on_progress):
+    """Like _run_whisper, but with whisper.cpp on the Apple GPU. Raises RuntimeError if whisper.cpp fails.
+
+    whisper.cpp runs as a separate program, so this one goes on even if it crashes.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        wav, result = Path(folder) / "speech.wav", Path(folder) / "speech.wav.json"
+        original_time = _save_speech(audio_path, wav)
+        if not original_time:
+            return [], SimpleNamespace(language="unknown" if lang == "auto" else lang)
+        command = [_whisper_cpp(), "--model", model_file, "--file", str(wav), "--language", lang,
+                   "--output-json", "--print-progress", "--suppress-nst"]
+        if task == "translate":
+            command.append("--translate")
+        message = ""
+        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              encoding="utf-8", errors="replace") as program:
+            for line in program.stderr:
+                message = line.strip() or message
+                progress = re.search(r"progress = *(\d+)%", line)
+                if progress and on_progress:
+                    on_progress(min(int(progress[1]) / 100, 1.0))  # the last step can be above 100%
+                if "no GPU found" in line:  # it would go on with the CPU, but there the usual engine is better
+                    program.kill()
+                    break
+        if program.returncode or not result.exists():
+            raise RuntimeError(f"whisper.cpp stopped with code {program.returncode}: {message}")
+        data = json.loads(result.read_text(encoding="utf-8", errors="replace"), strict=False)
+
+    lines = []
+    for seg in data["transcription"]:
+        text = seg["text"].strip()
+        if text:
+            start = original_time(seg["offsets"]["from"] / 1000)
+            lines.append(f"[{_timestamp(start)}] {text}" if timestamps else text)
+    return lines, SimpleNamespace(language=data["result"]["language"])
+
+
 def _run_whisper(audio_path, model_name, lang, task, timestamps, batched, on_progress):
     model = get_model(model_name)
+    if device_info()["device"] == "metal":
+        try:
+            return _run_whisper_cpp(audio_path, model, lang, task, timestamps, on_progress)
+        except RuntimeError as e:
+            _use_cpu_instead(e)
+            model = get_model(model_name)
     language = None if lang == "auto" else lang
     if batched:
         from faster_whisper import BatchedInferencePipeline

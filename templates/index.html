@@ -343,6 +343,10 @@ async function poll() {
     $("#device-name").textContent = data.device.device === "cuda" ? `${data.device.name} (GPU)` : "CPU";
     $("#device-note").hidden = !data.device.note;
     $("#device-note").textContent = data.device.note || "";
+    if (data.device.device === "metal") {   // the experimental Apple GPU engine
+      $("#device").classList.add("gpu");
+      $("#device-name").textContent = data.device.name;
+    }
     const seen = new Set();
     for (const job of data.jobs) {
       seen.add(job.id);
