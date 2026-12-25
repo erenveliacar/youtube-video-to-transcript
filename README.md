@@ -15,6 +15,7 @@ The app downloads each video's audio and transcribes it **on your own computer**
 - **Two videos at the same time on a big GPU** (not yet tested). An experimental option that is off by default. See [Two videos at the same time](#two-videos-at-the-same-time).
 - **Runs locally.** Your audio and transcripts stay on your machine.
 - **Uses your GPU automatically.** Works with CUDA-capable (NVIDIA) GPUs and falls back to the CPU when there is none.
+- **Apple GPU on a Mac** (not yet tested). An experimental option that is off by default. See [Apple GPU](#4-apple-gpu-macos-experimental).
 - **Choose speed or accuracy.** Six Whisper models, from `tiny` to `large-v3`.
 - **Optional timestamps.** Get `[00:12:34]` before each line, so you can jump to that moment in the video.
 - **Translate to English.** Turn Turkish (or any other) speech into an English transcript.
@@ -63,7 +64,7 @@ The first start installs everything and takes a few minutes. After that the app 
 - [Troubleshooting](#troubleshooting)
 - [Future work](#future-work)
 
-**What every system needs:** Python 3.10 to 3.14 (3.13 recommended; 3.15 is not supported yet), an internet connection, and 0.5–3 GB of free disk space for the Whisper model, which downloads automatically the first time you use it. A GPU is optional, but makes transcription many times faster. It must be a CUDA-capable NVIDIA GPU (AMD, Intel and Apple GPUs are not supported), and what matters most is its video memory (VRAM): about 6 GB or more for the default `large-v3` model. With less VRAM, choose a smaller model (see [Choosing a model](#choosing-a-model)). Without a compatible GPU (for example on a Mac), the app runs on the CPU. It works, but more slowly. Everything else, including the JavaScript runtime that YouTube downloads need, is installed into the app's own folder. You don't need to install CUDA or ffmpeg.
+**What every system needs:** Python 3.10 to 3.14 (3.13 recommended; 3.15 is not supported yet), an internet connection, and 0.5–3 GB of free disk space for the Whisper model, which downloads automatically the first time you use it. A GPU is optional, but makes transcription many times faster. It must be a CUDA-capable NVIDIA GPU (AMD and Intel GPUs are not supported, and for Apple GPUs there is only an [experimental option](#4-apple-gpu-macos-experimental)), and what matters most is its video memory (VRAM): about 6 GB or more for the default `large-v3` model. With less VRAM, choose a smaller model (see [Choosing a model](#choosing-a-model)). Without a compatible GPU (for example on a Mac), the app runs on the CPU. It works, but more slowly. Everything else, including the JavaScript runtime that YouTube downloads need, is installed into the app's own folder. You don't need to install CUDA or ffmpeg.
 
 ---
 
@@ -165,7 +166,7 @@ Tested on Ubuntu 24.04 with an RTX 4060 Laptop GPU: `large-v3` transcribes a 10-
 
 ## macOS
 
-> **Note:** on a Mac the app runs on the **CPU only**. Macs do have a GPU, but the Whisper engine this app uses ([faster-whisper](https://github.com/SYSTRAN/faster-whisper)) can use NVIDIA GPUs and does not support Apple's GPU. It works, but it is much slower: on an Apple M1, the `small` model needs about 3.5 minutes for a 10-minute video, while an RTX 4060 Laptop GPU does the same video with the more accurate `large-v3` model in about 30 seconds. For many or long videos, a PC with an NVIDIA GPU is a better choice. Apple GPU support is planned, see [Future work](#future-work).
+> **Note:** on a Mac the app runs on the **CPU only**. Macs do have a GPU, but the Whisper engine this app uses ([faster-whisper](https://github.com/SYSTRAN/faster-whisper)) can use NVIDIA GPUs and does not support Apple's GPU. It works, but it is much slower: on an Apple M1, the `small` model needs about 3.5 minutes for a 10-minute video, while an RTX 4060 Laptop GPU does the same video with the more accurate `large-v3` model in about 30 seconds. For many or long videos, a PC with an NVIDIA GPU is a better choice. There is also an [experimental option for the Apple GPU](#4-apple-gpu-macos-experimental).
 
 ### 1. Prerequisites (macOS)
 
@@ -199,6 +200,34 @@ in the project folder, or double-click `start.command` in Finder. The app opens 
 - The page shows *Running on CPU*. That is expected on a Mac.
 - The default model on a Mac is `small`, the practical choice for the CPU. Bigger models are more accurate but take several times longer.
 - Plug a MacBook into power for long videos. Transcription keeps the processor fully busy, and the Mac gets warm.
+
+### 4. Apple GPU (macOS, experimental)
+
+**This is an experimental option and off by default** (not yet tested). It has never run on a real Mac yet, so it may not work, and nobody has measured whether it is faster. It uses a second Whisper engine, [whisper.cpp](https://github.com/ggml-org/whisper.cpp), which can use the GPU of a Mac with Apple Silicon (M1 or newer).
+
+1. **Install whisper.cpp:**
+
+   ```bash
+   brew install whisper-cpp
+   ```
+
+2. **Measure it on your Mac.** This transcribes one of your audio or video files with both engines, and prints how long each one took and how similar the two transcripts are. A file of 5 to 10 minutes is a good choice:
+
+   ```bash
+   .venv/bin/python benchmark_mac.py FILE --model small
+   ```
+
+3. **If it is clearly faster, start the app with it:**
+
+   ```bash
+   TRANSCRIPT_ENGINE=whisper.cpp ./start.sh
+   ```
+
+   The page then shows *Running on Apple GPU (experimental)*. The same setting works for the [command line](#command-line).
+
+- whisper.cpp needs the models in its own format, so each model is downloaded again the first time you use it (0.1 to 3 GB).
+- The GPU uses the normal memory of the Mac: about 1 GB for `small`, 2 GB for `medium` and 4 GB for `large-v3`. The default model is still `small`.
+- If whisper.cpp fails, the page tells you why, and the app continues on the CPU until you restart it.
 
 ---
 
@@ -418,10 +447,7 @@ The app supports the 100 languages that Whisper can transcribe. Pick one next to
 
 ## Future work
 
-**Apple GPU support on macOS.** Today the Mac version runs on the CPU only (see the [macOS note](#macos)). Apple Silicon Macs have a capable GPU, and other Whisper engines can use it: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Metal) and [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) (Apple's MLX). The plan:
-
-1. Time the same video on an Apple M1 with faster-whisper (CPU), whisper.cpp and mlx-whisper.
-2. If the GPU engines are clearly faster, add one of them as the Mac engine. Windows and Ubuntu keep using faster-whisper.
+**The Apple GPU as the normal choice on a Mac.** The app has an [experimental option](#4-apple-gpu-macos-experimental) for it, but it still has to be tried on a real Mac. If `benchmark_mac.py` shows that it is clearly faster and the transcripts are just as good, it could become the default on Apple Silicon. [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) (Apple's MLX) is another engine that could be compared. Windows and Ubuntu keep using faster-whisper.
 
 **More than one video at a time, if it is worth it.** The app has an [experimental option](#two-videos-at-the-same-time) for two videos, but it has not been measured on a big GPU yet. If `benchmark_parallel.py` shows that it clearly saves time, the option could become easier to turn on and allow more than two. If it doesn't, it can be removed again.
 

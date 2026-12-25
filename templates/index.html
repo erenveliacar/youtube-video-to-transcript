@@ -428,6 +428,10 @@ async function poll() {
       : `${data.device.name} (GPU)` + (data.device.parallel ? ", up to 2 videos at the same time (experimental)" : "");
     $("#device-note").hidden = !data.device.note;
     $("#device-note").textContent = data.device.note || "";
+    if (data.device.device === "metal") {   // the experimental Apple GPU engine
+      $("#device").classList.add("gpu");
+      $("#device-name").textContent = data.device.name;
+    }
     const seen = new Set();
     for (const job of data.jobs) {
       seen.add(job.id);
