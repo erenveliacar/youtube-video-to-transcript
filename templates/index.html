@@ -73,7 +73,13 @@
   button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
   button.ghost:hover { color: var(--text); }
   button.icon { padding: 5px 8px; font-size: 13px; }
-  .add { margin: 4px 8px 10px; }
+  .add { margin: 4px 0 10px 8px; }
+
+  #list { position: relative; }
+  #list.dropping::after {
+    content: "Drop your audio or video files here"; position: absolute; inset: 0; display: grid; place-items: center;
+    background: var(--card); border: 2px dashed var(--accent); border-radius: 12px; font-size: 17px; font-weight: 600; opacity: .94;
+  }
 
   .settings { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; padding: 14px 16px; margin-top: 16px; }
   .settings label { display: flex; align-items: center; gap: 8px; }
@@ -100,16 +106,18 @@
 <main>
   <header>
     <h1><span class="logo"></span>YouTube Video to Transcript</h1>
-    <p>Paste YouTube links, choose the spoken language, and get text transcripts. Everything runs on your computer.</p>
+    <p>Paste YouTube links or drop your own audio and video files, choose the spoken language, and get text transcripts. Everything runs on your computer.</p>
     <div class="device" id="device" hidden><span class="dot"></span><span>Running on <strong id="device-name"></strong></span></div>
   </header>
 
   <div id="device-note" class="banner" hidden></div>
 
-  <section class="card">
-    <div class="list-head"><span></span><span>Video link</span><span>Language</span><span>Status</span><span></span></div>
+  <section class="card" id="list">
+    <div class="list-head"><span></span><span>Video link or file</span><span>Language</span><span>Status</span><span></span></div>
     <ol id="rows"></ol>
     <button class="ghost add" id="add-row">+ Add link</button>
+    <button class="ghost add" id="add-files">+ Add files</button>
+    <input type="file" id="file-picker" accept="{{ extensions|join(',') }}" multiple hidden>
   </section>
 
   <section class="card settings">
@@ -145,6 +153,7 @@
 
 <script>
 const LANGUAGES = new Map({{ languages|tojson }});   // code -> name, in display order
+const EXTENSIONS = {{ extensions|tojson }};   // audio and video files the app accepts
 const MODEL_HINTS = {
   "tiny": "Fastest, rough accuracy · 75 MB download",
   "base": "Very fast, basic accuracy · 145 MB download",
@@ -154,13 +163,13 @@ const MODEL_HINTS = {
   "large-v3": "Most accurate, slowest · 3 GB download",
 };
 const STATUS = {
-  draft: "", queued: "Waiting", downloading: "Downloading", downloaded: "Downloaded, waiting",
+  draft: "", copying: "Copying", queued: "Waiting", downloading: "Downloading", downloaded: "Downloaded, waiting",
   loading: "Loading model", transcribing: "Transcribing", done: "Done", error: "Failed",
 };
-const WORKING = ["downloading", "loading", "transcribing"];
+const WORKING = ["copying", "downloading", "loading", "transcribing"];
 const $ = (s) => document.querySelector(s);
 const rowsEl = $("#rows");
-const rows = [];          // {el, jobId, status}
+const rows = [];          // {el, jobId, status, file, xhr}   file: a dropped file, xhr: its running copy
 const store = window.localStorage;
 
 // ------------------------------------------------------------------ settings
@@ -176,13 +185,16 @@ trEl.onchange = () => store.translate = trEl.checked ? "1" : "0";
 
 // ------------------------------------------------------------------ rows
 const isUrl = (s) => /^https?:\/\/\S+$/i.test(s.trim());
+const isPath = (s) => /^["']?(\/|~[\\/]|[a-z]:[\\/]|\\\\|file:\/\/)/i.test(s.trim());   // a full path on this computer
+const isMedia = (name) => EXTENSIONS.some((e) => name.toLowerCase().endsWith(e));
+const fileSize = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} KB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
 
 function makeRow(url = "", lang = store.lang || "tr") {
   const li = document.createElement("li");
   li.className = "row";
   li.innerHTML = `
     <span class="num"></span>
-    <div><input class="url" type="url" placeholder="Paste a YouTube link" spellcheck="false"><div class="sub"></div></div>
+    <div><input class="url" type="url" placeholder="Paste a YouTube link or a file path, or drop a file" spellcheck="false"><div class="sub"></div></div>
     <select class="lang">${[...LANGUAGES].map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
     <div class="status"><div class="label"></div><div class="bar"><i></i></div></div>
     <div class="row-actions"></div>`;
@@ -193,7 +205,8 @@ function makeRow(url = "", lang = store.lang || "tr") {
 
   input.addEventListener("paste", (e) => {
     const text = (e.clipboardData || window.clipboardData).getData("text");
-    const links = text.split(/\s+/).filter(isUrl);
+    let links = text.split(/\s+/).filter(isUrl);
+    if (!links.length) links = text.split(/[\r\n]+/).filter(isPath);   // several paths, one per line
     if (links.length > 1) {
       e.preventDefault();
       input.value = links[0];
@@ -202,7 +215,7 @@ function makeRow(url = "", lang = store.lang || "tr") {
     }
     setTimeout(refresh, 0);
   });
-  input.addEventListener("input", () => { li.classList.remove("invalid"); refresh(); });
+  input.addEventListener("input", () => { li.classList.remove("invalid"); showProblem(row, ""); refresh(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -235,6 +248,29 @@ function removeRow(row) {
 
 function draftRows() { return rows.filter((r) => r.status === "draft"); }
 
+// Say why a row can't be transcribed and let the user change it. An empty message clears the problem.
+function showProblem(row, message) {
+  row.status = "draft";
+  row.el.classList.remove("working");
+  row.el.classList.toggle("error", !!message);
+  row.el.querySelector(".label").textContent = "";
+  row.el.querySelector(".lang").disabled = false;
+  const sub = row.el.querySelector(".sub");
+  sub.textContent = sub.title = message;
+}
+
+function addFiles(files) {
+  for (const file of files) {
+    refresh();   // the last row is always an empty one after this
+    const row = rows[rows.length - 1], input = row.el.querySelector(".url");
+    input.value = file.name; input.disabled = true;
+    if (!isMedia(file.name)) showProblem(row, "This is not an audio or video file the app can use. Try mp3, m4a, wav, flac, ogg, mp4, mov, mkv or webm.");
+    else if (!file.size) showProblem(row, "This file is empty.");
+    else { row.file = file; row.el.querySelector(".sub").textContent = `Your file · ${fileSize(file.size)}`; }
+  }
+  refresh();
+}
+
 function refresh() {
   // Always keep one empty row at the end to paste into.
   const last = rows[rows.length - 1];
@@ -243,14 +279,16 @@ function refresh() {
     r.el.querySelector(".num").textContent = i + 1;
     if (r.status === "draft") renderActions(r);
   });
-  const n = draftRows().filter((r) => isUrl(r.el.querySelector(".url").value)).length;
+  const entry = (r) => r.el.querySelector(".url").value;
+  const ready = draftRows().filter((r) => r.file || isUrl(entry(r)) || isPath(entry(r)));
+  const n = ready.length;
   // Cantonese only exists in the two large models; warn now instead of failing after the download.
   const cantoneseProblem = !["large-v3", "large-v3-turbo"].includes(modelEl.value)
     && draftRows().some((r) => r.el.querySelector(".lang").value === "yue");
   $("#lang-warning").hidden = !cantoneseProblem;
   const start = $("#start");
-  start.disabled = n === 0 || cantoneseProblem;
-  start.textContent = n > 1 ? `Transcribe ${n} videos` : "Transcribe";
+  start.disabled = n === 0 || cantoneseProblem || posting;
+  start.textContent = n > 1 ? `Transcribe ${n} ${ready.every((r) => isUrl(entry(r))) ? "videos" : "items"}` : "Transcribe";
   $("#clear-done").hidden = !rows.some((r) => r.status === "done");
 }
 
@@ -270,7 +308,7 @@ function renderActions(row) {
   }
   if (s === "error") box.append(button("Retry", "Try again", () => retry(row)));
   const removable = s === "draft" ? row !== rows[rows.length - 1]
-                                  : ["queued", "downloaded", "done", "error"].includes(s);
+                                  : ["copying", "queued", "downloaded", "done", "error"].includes(s);
   if (removable) box.append(button("✕", "Remove", () => remove(row), "icon ghost"));
 }
 
@@ -289,7 +327,8 @@ function applyJob(row, job) {
   sub.textContent = job.status === "error" ? job.error : (job.title || "");
   sub.title = sub.textContent;
   let label = STATUS[job.status] || job.status;
-  if (job.progress != null && ["downloading", "transcribing"].includes(job.status)) label += ` ${Math.round(job.progress * 100)}%`;
+  if (job.status === "downloaded" && !isUrl(job.url)) label = STATUS.queued;   // a file is not downloaded
+  if (job.progress != null && ["copying", "downloading", "transcribing"].includes(job.status)) label += ` ${Math.round(job.progress * 100)}%`;
   if (job.status === "done" && job.language && job.lang === "auto") label += ` · ${job.language}`;
   el.querySelector(".label").textContent = label;
   const bar = el.querySelector(".bar");
@@ -299,27 +338,70 @@ function applyJob(row, job) {
 }
 
 // ------------------------------------------------------------------ server calls
+let sending = 0, sent = 0;   // how many times rows are being sent right now, and how many times that has ended
+let posting = false;         // links and paths are on their way to the app: a second click must not send them again
+
 async function start() {
-  const items = [], targets = [];
+  const items = [], targets = [], files = [];
+  const options = { model: modelEl.value, timestamps: tsEl.checked, translate: trEl.checked };
   for (const r of draftRows()) {
-    const url = r.el.querySelector(".url").value.trim();
+    const url = r.el.querySelector(".url").value.trim(), lang = r.el.querySelector(".lang").value;
+    if (r.file) { files.push(r); continue; }
     if (!url) continue;
-    if (!isUrl(url)) { r.el.classList.add("invalid"); continue; }
-    items.push({ url, lang: r.el.querySelector(".lang").value });
+    if (!isUrl(url) && !isPath(url)) { r.el.classList.add("invalid"); continue; }
+    items.push(isUrl(url) ? { url, lang } : { path: url, lang });
     targets.push(r);
   }
-  if (!items.length) return;
-  $("#start").disabled = true;
-  const res = await fetch("/api/jobs", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items, model: modelEl.value, timestamps: tsEl.checked, translate: trEl.checked }),
-  });
-  const data = await res.json();
-  data.jobs.forEach((job, i) => applyJob(targets[i], job));
+  if (!items.length && !files.length) return;
+  sending++;
+  try {
+    if (items.length) await sendLinks(items, targets, options);
+    for (const r of files) applyJob(r, { url: r.file.name, lang: r.el.querySelector(".lang").value, status: "queued" });
+    refresh();
+    for (const r of files) if (rows.includes(r)) await sendFile(r, options);
+  } finally { sending--; sent++; }
   refresh();
 }
 
+async function sendLinks(items, targets, options) {   // and paths
+  posting = true;
+  refresh();
+  try {
+    const res = await fetch("/api/jobs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items, ...options }),
+    });
+    const data = await res.json();
+    data.jobs.forEach((job, i) => job.id ? applyJob(targets[i], job) : showProblem(targets[i], job.error));
+  } finally { posting = false; }
+}
+
+// A browser does not tell where a dropped file is, so the app gets a copy of it.
+function sendFile(row, options) {
+  const lang = row.el.querySelector(".lang").value;
+  const show = (progress) => applyJob(row, { url: row.file.name, lang, status: "copying", progress });
+  show(0);
+  return new Promise((resolve) => {
+    const xhr = row.xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/files?" + new URLSearchParams({
+      name: row.file.name, lang, model: options.model,
+      timestamps: options.timestamps ? "1" : "", translate: options.translate ? "1" : "",
+    }));
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => show(e.loaded / e.total);
+    xhr.onloadend = () => {   // also after an error or when the row was removed
+      row.xhr = row.file = null;
+      const data = xhr.response || {};
+      if (data.job) applyJob(row, data.job);
+      else showProblem(row, data.error || "The file could not be copied. Remove this row and drop the file again.");
+      resolve();
+    };
+    xhr.send(row.file);
+  });
+}
+
 async function remove(row) {
+  if (row.xhr) row.xhr.abort();
   if (row.jobId) {
     const res = await fetch(`/api/jobs/${row.jobId}`, { method: "DELETE" });
     if (!res.ok) return;
@@ -337,7 +419,9 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
+    const before = sent;
     const data = await (await fetch("/api/jobs")).json();
+    const settled = !sending && sent === before;   // otherwise this list may be older than the rows: add and remove none
     $("#device").hidden = false;
     $("#device").classList.toggle("gpu", data.device.device === "cuda");
     $("#device-name").textContent = data.device.device === "cuda" ? `${data.device.name} (GPU)` : "CPU";
@@ -347,6 +431,7 @@ async function poll() {
     for (const job of data.jobs) {
       seen.add(job.id);
       let row = rows.find((r) => r.jobId === job.id);
+      if (!row && !settled) continue;
       if (!row) {   // e.g. after a page reload: put finished/running jobs above the drafts
         row = makeRow();
         const firstDraft = rows.find((r) => r.status === "draft" && r !== row);
@@ -356,7 +441,7 @@ async function poll() {
       }
       applyJob(row, job);
     }
-    rows.filter((r) => r.jobId && !seen.has(r.jobId)).forEach((r) => { rows.splice(rows.indexOf(r), 1); r.el.remove(); });
+    if (settled) rows.filter((r) => r.jobId && !seen.has(r.jobId)).forEach((r) => { rows.splice(rows.indexOf(r), 1); r.el.remove(); });
     refresh();
   } catch (e) { /* server stopped; try again next tick */ }
   polling = false;
@@ -365,7 +450,7 @@ async function poll() {
 // ------------------------------------------------------------------ viewer
 async function openViewer(row) {
   const text = await (await fetch(`/api/jobs/${row.jobId}/transcript`)).text();
-  $("#viewer-title").textContent = row.el.querySelector(".sub").textContent || "Transcript";
+  $("#viewer-title").textContent = row.el.querySelector(".sub").textContent || row.el.querySelector(".url").value;
   $("#viewer-text").textContent = text;
   $("#viewer-download").onclick = () => location.href = `/api/jobs/${row.jobId}/transcript?download=1`;
   $("#viewer").showModal();
@@ -379,10 +464,35 @@ $("#viewer-copy").onclick = async (e) => {
 // ------------------------------------------------------------------ buttons
 $("#start").onclick = start;
 $("#add-row").onclick = () => { const last = rows[rows.length - 1]; last.el.querySelector(".url").focus(); };
+$("#add-files").onclick = () => $("#file-picker").click();
+$("#file-picker").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
 $("#open-folder").onclick = () => fetch("/api/open-folder", { method: "POST" });
 $("#clear-done").onclick = async () => {
   for (const r of rows.filter((r) => r.status === "done")) await remove(r);
 };
+
+// ------------------------------------------------------------------ drag and drop
+const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");   // not a dragged link or text
+let leaving;
+window.addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();   // without this the browser would open the file and leave the page
+  clearTimeout(leaving);
+  $("#list").classList.add("dropping");
+});
+window.addEventListener("dragleave", (e) => {
+  if (e.relatedTarget) return;   // only moved to another part of the page
+  // Some browsers never say where the drag went. Wait a moment: on the page, the next dragover follows at once.
+  clearTimeout(leaving);
+  leaving = setTimeout(() => $("#list").classList.remove("dropping"), 200);
+});
+window.addEventListener("drop", (e) => {
+  clearTimeout(leaving);
+  $("#list").classList.remove("dropping");
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  addFiles(e.dataTransfer.files);
+});
 
 refresh();
 rows[0].el.querySelector(".url").focus();

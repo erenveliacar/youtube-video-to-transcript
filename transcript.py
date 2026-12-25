@@ -50,6 +50,12 @@ LANGUAGES = {
     "yi": "Yiddish", "yo": "Yoruba",
 }
 MODELS = ["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
+# Audio and video files the web page accepts. The command line tries any file.
+MEDIA_EXTENSIONS = [
+    ".mp3", ".m4a", ".m4b", ".aac", ".wav", ".flac", ".ogg", ".oga", ".opus", ".wma", ".aif", ".aiff",
+    ".caf", ".amr", ".mka", ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".mpg",
+    ".mpeg", ".ts", ".mts", ".m2ts", ".3gp", ".ogv",
+]
 GPU_BATCH_SIZE = 8
 
 _models = {}
@@ -211,6 +217,37 @@ def download(url, audio_dir=AUDIO_DIR, on_progress=None):
     return path, info
 
 
+# ---------------------------------------------------------------- your own files
+
+def check_media_name(name):
+    """Raise ValueError if a file name does not look like audio or video."""
+    if Path(name).suffix.lower() not in MEDIA_EXTENSIONS:
+        raise ValueError(f"{Path(name).name} is not an audio or video file the app can use. "
+                         "Try mp3, m4a, wav, flac, ogg, mp4, mov, mkv or webm.")
+
+
+def check_media_file(path):
+    """Raise ValueError with a clear reason if a file on this computer can't be transcribed."""
+    import av
+
+    path = Path(path)
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder. Add the audio or video files inside it.")
+    if not path.is_file():
+        raise ValueError(f"File not found: {path}")
+    check_media_name(path.name)
+    if path.stat().st_size == 0:
+        raise ValueError(f"{path.name} is empty.")
+    try:
+        with av.open(str(path), metadata_errors="ignore") as media:
+            has_sound = len(media.streams.audio) > 0
+    except av.FFmpegError:
+        raise ValueError(f"{path.name} can't be read. It may be damaged, or not really a "
+                         f"{path.suffix.lower()} file.") from None
+    if not has_sound:
+        raise ValueError(f"{path.name} has no sound, so there is nothing to transcribe.")
+
+
 # ---------------------------------------------------------------- transcribe
 
 def _timestamp(seconds):
@@ -242,10 +279,12 @@ def _run_whisper(audio_path, model_name, lang, task, timestamps, batched, on_pro
 
 
 def transcribe(audio_path, lang="auto", model_name=None, translate=False,
-               timestamps=False, out_dir=OUT_DIR, title=None, source=None, on_progress=None):
+               timestamps=False, out_dir=OUT_DIR, title=None, source=None, on_progress=None,
+               overwrite=True):
     """Transcribe one audio file to a .txt file.
 
     on_progress(fraction) is called as transcription advances.
+    overwrite=False keeps an existing transcript with the same name and adds a number to the new one.
     Returns (txt_path, detected_language).
     """
     audio_path = Path(audio_path)
@@ -282,6 +321,10 @@ def transcribe(audio_path, lang="auto", model_name=None, translate=False,
         "",
     ]
     out = out_dir / (audio_path.stem + ".txt")
+    number = 2
+    while not overwrite and out.exists():
+        out = out_dir / f"{audio_path.stem} ({number}).txt"
+        number += 1
     out.write_text("\n".join(header + lines) + "\n", encoding="utf-8")
     return out, info.language
 

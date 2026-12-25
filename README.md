@@ -18,7 +18,7 @@ The app downloads each video's audio and transcribes it **on your own computer**
 - **Optional timestamps.** Get `[00:12:34]` before each line, so you can jump to that moment in the video.
 - **Translate to English.** Turn Turkish (or any other) speech into an English transcript.
 - **Keeps only the text.** Transcripts are saved in `transcripts/`. The audio is downloaded in the original format YouTube serves (no conversion, so no extra quality loss) and deleted automatically once its transcript is saved. If transcription fails, the audio stays in `audio/` so you can retry.
-- **Your own files too.** Transcribe audio or video files you already have (mp3, m4a, wav, mp4, ...) from the [command line](#command-line). Your files are never deleted.
+- **Your own files too.** Transcribe audio or video files you already have (mp3, m4a, wav, mp4, ...): [drop them onto the page](#your-own-audio-and-video-files) (not yet tested), or use the [command line](#command-line). Your files are never changed or deleted.
 - **Command-line mode.** Use it from the terminal or in your own scripts.
 
 ## Quick start
@@ -203,7 +203,7 @@ in the project folder, or double-click `start.command` in Finder. The app opens 
 
 ## Using the app
 
-1. Paste a YouTube link into the empty row. A new empty row appears below it.
+1. Paste a YouTube link into the empty row, or add [your own files](#your-own-audio-and-video-files). A new empty row appears below it.
 2. Pick the spoken language next to each link, or **Auto-detect**. The list has [100 languages](#supported-languages): click it and type the first letters of a name to jump to it.
 3. Choose a model, and turn on timestamps or translation if you want them.
 4. Click **Transcribe**.
@@ -218,7 +218,7 @@ When a row says **Done**, you can:
 
 You can keep adding links while others are being processed. Only individual video links work; playlist and channel links are refused.
 
-Each transcript is a UTF-8 text file in `transcripts/`, named after the video:
+Each transcript is a UTF-8 text file in `transcripts/`, named after the video or file:
 
 ```
 Title: How to Start Training
@@ -231,6 +231,17 @@ Date: 2026-12-21
 [00:00:00] Hello everyone, welcome to another video.
 [00:00:04] Today we're talking about ...
 ```
+
+### Your own audio and video files
+
+You can also transcribe files that are already on your computer (not yet tested). There are two ways to add them, and you can mix them with links:
+
+- **Drop them onto the page**, or click **+ Add files**. A browser doesn't tell the app where a dropped file is, so the app works on a copy. The copy needs free disk space, and it is deleted when its transcript is saved or when you remove the row.
+- **Paste the full path of a file** into a row, just like a link. The app then reads the file where it is, without a copy. This is the better way for very large files. To copy a path on Windows, right-click the file and choose **Copy as path** (on Windows 10, hold `Shift` while you right-click). On a Mac, select the file in Finder and press `Option+Command+C`. On Ubuntu, `realpath my-recording.m4a` in a terminal prints it. Quotes around the path are fine.
+
+The app accepts the usual audio and video types, such as mp3, m4a, wav, flac, ogg, opus, mp4, mov, mkv and webm. If a file is of another type, is damaged or has no sound, its row says so.
+
+Your own files are never changed or deleted. If `transcripts/` already has a transcript with the same name, the new one gets a number, for example `my-recording (2).txt`.
 
 ## Command line
 
@@ -352,6 +363,7 @@ The app supports the 100 languages that Whisper can transcribe. Pick one next to
   - Windows: `.venv\Scripts\python -m pip install -U deno "yt-dlp[default]"`
   - Ubuntu, macOS: `.venv/bin/python -m pip install -U deno "yt-dlp[default]"`
 - **"This link is a playlist or channel."** Only individual video links are supported. Open the video and copy its own link.
+- **"There is not enough free disk space for a copy of this file."** The app works on a copy of a dropped file. Free some space, or paste the file's full path into the row instead: then the app reads it in place (see [Your own audio and video files](#your-own-audio-and-video-files)).
 - **The page says *Running on CPU* even though you have an NVIDIA GPU.** Run `nvidia-smi`. If it fails, install the driver (see the prerequisites for your system), restart the computer, and start the app again.
 - **A laptop is slow on the GPU.** Plug it into power. On battery, laptop GPUs run at a fraction of their speed.
 - **The first video takes a long time to start.** The Whisper model is downloading. This happens only once per model.
@@ -379,8 +391,6 @@ The app supports the 100 languages that Whisper can transcribe. Pick one next to
 
 1. Time the same video on an Apple M1 with faster-whisper (CPU), whisper.cpp and mlx-whisper.
 2. If the GPU engines are clearly faster, add one of them as the Mac engine. Windows and Ubuntu keep using faster-whisper.
-
-**Drag and drop your own files in the app.** Today, audio and video files can only be transcribed from the [command line](#command-line). The plan is to let you drop files onto the page, as a new kind of row next to the YouTube links. Large video files should not be copied needlessly, so the app will read them in place where it can. Browsers hide a dropped file's real location, so this needs either a file picker on the app's side or a "path to file" field. Which one is best will be decided when it is built.
 
 **Transcribe several videos at the same time on a big GPU.** Videos are transcribed one at a time on purpose: the GPU is already busy with one video, and two big models at once can run out of video memory. On a GPU with plenty of free memory, running two or more videos in parallel might still be faster, especially with the smaller models. The plan is to measure first: check how much video memory the chosen model needs, check how much is free, and test whether parallel runs really finish sooner than one after another. Only if they do, the app would start extra videos when the memory allows it and fall back to one at a time otherwise.
 
