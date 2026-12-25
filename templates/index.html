@@ -424,7 +424,8 @@ async function poll() {
     const settled = !sending && sent === before;   // otherwise this list may be older than the rows: add and remove none
     $("#device").hidden = false;
     $("#device").classList.toggle("gpu", data.device.device === "cuda");
-    $("#device-name").textContent = data.device.device === "cuda" ? `${data.device.name} (GPU)` : "CPU";
+    $("#device-name").textContent = data.device.device !== "cuda" ? "CPU"
+      : `${data.device.name} (GPU)` + (data.device.parallel ? ", up to 2 videos at the same time (experimental)" : "");
     $("#device-note").hidden = !data.device.note;
     $("#device-note").textContent = data.device.note || "";
     const seen = new Set();

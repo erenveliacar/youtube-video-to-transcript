@@ -12,6 +12,7 @@ The app downloads each video's audio and transcribes it **on your own computer**
 - **Language per video.** Choose from [100 languages](#supported-languages), or let Whisper detect it. Accuracy varies a lot by language, and only Turkish and English have been tested by the author.
 - **Works on any video.** Transcribes the audio itself, so it doesn't need YouTube captions.
 - **Downloads ahead.** While one video is being transcribed, the next one is already being downloaded, so less time is spent waiting for the network (not yet tested).
+- **Two videos at the same time on a big GPU** (not yet tested). An experimental option that is off by default. See [Two videos at the same time](#two-videos-at-the-same-time).
 - **Runs locally.** Your audio and transcripts stay on your machine.
 - **Uses your GPU automatically.** Works with CUDA-capable (NVIDIA) GPUs and falls back to the CPU when there is none.
 - **Choose speed or accuracy.** Six Whisper models, from `tiny` to `large-v3`.
@@ -243,6 +244,36 @@ The app accepts the usual audio and video types, such as mp3, m4a, wav, flac, og
 
 Your own files are never changed or deleted. If `transcripts/` already has a transcript with the same name, the new one gets a number, for example `my-recording (2).txt`.
 
+### Two videos at the same time
+
+**This is an experimental option and off by default** (not yet tested). Normally the app transcribes one video at a time, because one video already keeps the GPU busy. With an NVIDIA GPU that has a lot of free video memory, it can transcribe two at the same time. Nobody has measured yet whether this saves any time. It can even be slower, so measure it on your own computer first:
+
+```bash
+# Ubuntu. On Windows, use .venv\Scripts\python instead of .venv/bin/python
+.venv/bin/python benchmark_parallel.py FILE1 FILE2 FILE3 FILE4 --model small
+```
+
+Take four or more audio or video files of similar length, each at least a few minutes long. (`transcript.py download`, see [Command line](#command-line), keeps the audio of YouTube videos in `audio/`.) The script transcribes them one at a time and two at a time, and prints how long each way took.
+
+If two at a time is clearly faster, start the app with `--parallel`:
+
+- Windows (PowerShell): `.\start.bat --parallel`
+- Ubuntu: `./start.sh --parallel`
+
+Setting the environment variable `TRANSCRIPT_PARALLEL=on` does the same. The top of the page then says *up to 2 videos at the same time (experimental)*.
+
+A second video starts only if it uses the same model as the first one and the GPU reports enough free video memory. The numbers are deliberately high estimates, not measurements:
+
+| Model | Free video memory needed |
+| --- | --- |
+| `tiny`, `base` | 1 GB |
+| `small` | 2 GB |
+| `medium` | 5 GB |
+| `large-v3-turbo` | 6 GB |
+| `large-v3` | 10 GB |
+
+Otherwise videos are transcribed one at a time, as usual. On the CPU it is always one at a time. If there is an error, for example because the video memory is full, the app transcribes the affected video again and stays with one at a time until you restart it.
+
 ## Command line
 
 Run `start.bat` or `./start.sh` once first, so the virtual environment exists. Then, in a terminal opened in the project folder, use the Python inside it: `.venv/bin/python` on Ubuntu and macOS, `.venv\Scripts\python` on Windows.
@@ -392,7 +423,7 @@ The app supports the 100 languages that Whisper can transcribe. Pick one next to
 1. Time the same video on an Apple M1 with faster-whisper (CPU), whisper.cpp and mlx-whisper.
 2. If the GPU engines are clearly faster, add one of them as the Mac engine. Windows and Ubuntu keep using faster-whisper.
 
-**Transcribe several videos at the same time on a big GPU.** Videos are transcribed one at a time on purpose: the GPU is already busy with one video, and two big models at once can run out of video memory. On a GPU with plenty of free memory, running two or more videos in parallel might still be faster, especially with the smaller models. The plan is to measure first: check how much video memory the chosen model needs, check how much is free, and test whether parallel runs really finish sooner than one after another. Only if they do, the app would start extra videos when the memory allows it and fall back to one at a time otherwise.
+**More than one video at a time, if it is worth it.** The app has an [experimental option](#two-videos-at-the-same-time) for two videos, but it has not been measured on a big GPU yet. If `benchmark_parallel.py` shows that it clearly saves time, the option could become easier to turn on and allow more than two. If it doesn't, it can be removed again.
 
 ## Legal
 
