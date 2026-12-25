@@ -154,7 +154,7 @@ const MODEL_HINTS = {
   "large-v3": "Most accurate, slowest · 3 GB download",
 };
 const STATUS = {
-  draft: "", queued: "Waiting", downloading: "Downloading",
+  draft: "", queued: "Waiting", downloading: "Downloading", downloaded: "Downloaded, waiting",
   loading: "Loading model", transcribing: "Transcribing", done: "Done", error: "Failed",
 };
 const WORKING = ["downloading", "loading", "transcribing"];
@@ -270,7 +270,7 @@ function renderActions(row) {
   }
   if (s === "error") box.append(button("Retry", "Try again", () => retry(row)));
   const removable = s === "draft" ? row !== rows[rows.length - 1]
-                                  : ["queued", "done", "error"].includes(s);
+                                  : ["queued", "downloaded", "done", "error"].includes(s);
   if (removable) box.append(button("✕", "Remove", () => remove(row), "icon ghost"));
 }
 

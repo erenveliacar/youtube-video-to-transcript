@@ -22,6 +22,7 @@ app = Flask(__name__)
 jobs = {}          # job id -> job dict
 order = []         # job ids in the order they were added
 lock = threading.Lock()
+changed = threading.Condition(lock)  # wakes the workers when a job moves on or is removed
 work_queue = queue.Queue()
 
 PUBLIC_FIELDS = ("id", "url", "lang", "model", "translate", "timestamps", "status",
@@ -32,36 +33,75 @@ def _update(job_id, **fields):
     with lock:
         if job_id in jobs:
             jobs[job_id].update(fields)
+            changed.notify_all()
 
 
-def _worker():
+def _fail(job_id, error):
+    """Show the reason in the UI."""
+    message = str(error).replace("ERROR: ", "").strip() or error.__class__.__name__
+    _update(job_id, status="error", error=message, progress=None)
+
+
+def _downloaded_job():
+    """The next job whose audio waits for its transcription, or None. Call this with the lock held."""
+    return next((jobs[i] for i in order if jobs[i]["status"] == "downloaded"), None)
+
+
+def _delete_audio(job):
+    """Delete a job's downloaded audio, unless another job needs it. Call this with the lock held.
+
+    The same video can be in the list twice (for example in two languages). Both jobs then use one file.
+    """
+    for other in jobs.values():
+        if (other["id"] != job["id"]
+                and other["status"] in ("downloading", "downloaded", "loading", "transcribing")
+                and (other["url"] == job["url"] or other.get("audio") == job["audio"])):
+            return
+    Path(job["audio"]).unlink(missing_ok=True)
+
+
+def _download_worker():
+    """Stage 1: download the audio, one video at a time and at most one video ahead of stage 2."""
     while True:
         job_id = work_queue.get()
         with lock:
+            changed.wait_for(lambda: not _downloaded_job())
             job = dict(jobs[job_id]) if job_id in jobs else None
-        if not job or job["status"] != "queued":
-            continue
+            if not job or job["status"] != "queued":
+                continue
+            jobs[job_id].update(status="downloading", progress=0)
         try:
             def on_download(stage, fraction):
                 _update(job_id, status=stage, progress=fraction)
 
-            _update(job_id, status="downloading", progress=0)
             audio, info = core.download(job["url"], on_progress=on_download)
-            _update(job_id, title=info.get("title"), status="loading", progress=None)
+            _update(job_id, title=info.get("title"), audio=str(audio), status="downloaded", progress=None)
+        except Exception as e:  # keep the worker alive
+            _fail(job_id, e)
 
+
+def _transcribe_worker():
+    """Stage 2: transcribe the downloaded audio, strictly one video at a time: the GPU is never shared."""
+    while True:
+        with lock:
+            job = dict(changed.wait_for(_downloaded_job))
+            job_id = job["id"]
+            jobs[job_id]["status"] = "loading"
+            changed.notify_all()  # stage 1 may download the next video now
+        try:
             core.get_model(job["model"])
             _update(job_id, status="transcribing", progress=0)
             out, language = core.transcribe(
-                audio, job["lang"], job["model"], job["translate"], job["timestamps"],
-                title=info.get("title"), source=job["url"],
+                job["audio"], job["lang"], job["model"], job["translate"], job["timestamps"],
+                title=job["title"], source=job["url"],
                 on_progress=lambda f: _update(job_id, progress=f),
             )
             # The downloaded audio is only an intermediate file: remove it once the transcript exists.
-            Path(audio).unlink(missing_ok=True)
+            with lock:
+                _delete_audio(job)
             _update(job_id, status="done", progress=1, language=language, file=str(out))
-        except Exception as e:  # show the reason in the UI, keep the worker alive
-            message = str(e).replace("ERROR: ", "").strip() or e.__class__.__name__
-            _update(job_id, status="error", error=message, progress=None)
+        except Exception as e:  # keep the worker alive
+            _fail(job_id, e)
 
 
 def _public(job):
@@ -129,9 +169,12 @@ def retry_job(job_id):
 def remove_job(job_id):
     with lock:
         job = jobs.get(job_id)
-        if job and job["status"] in ("queued", "done", "error"):
+        if job and job["status"] in ("queued", "downloaded", "done", "error"):
             del jobs[job_id]
             order.remove(job_id)
+            changed.notify_all()
+            if job["status"] == "downloaded":  # downloaded ahead of time, but no longer wanted
+                _delete_audio(job)
             return jsonify(ok=True)
     abort(400)
 
@@ -221,7 +264,8 @@ def main():
     print(f"\n  Running on: {dev['name']}", flush=True)
     if dev["note"]:
         print(f"  Note: {dev['note']}", flush=True)
-    threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=_download_worker, daemon=True).start()
+    threading.Thread(target=_transcribe_worker, daemon=True).start()
     port = _free_port(args.port)
     url = f"http://127.0.0.1:{port}"
     logging.getLogger("werkzeug").setLevel(logging.ERROR)

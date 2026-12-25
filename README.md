@@ -11,6 +11,7 @@ The app downloads each video's audio and transcribes it **on your own computer**
 - **Paste a list of links.** Paste one link per row, or paste many at once and each gets its own row.
 - **Language per video.** Choose from [100 languages](#supported-languages), or let Whisper detect it. Accuracy varies a lot by language, and only Turkish and English have been tested by the author.
 - **Works on any video.** Transcribes the audio itself, so it doesn't need YouTube captions.
+- **Downloads ahead.** While one video is being transcribed, the next one is already being downloaded, so less time is spent waiting for the network (not yet tested).
 - **Runs locally.** Your audio and transcripts stay on your machine.
 - **Uses your GPU automatically.** Works with CUDA-capable (NVIDIA) GPUs and falls back to the CPU when there is none.
 - **Choose speed or accuracy.** Six Whisper models, from `tiny` to `large-v3`.
@@ -207,7 +208,9 @@ in the project folder, or double-click `start.command` in Finder. The app opens 
 3. Choose a model, and turn on timestamps or translation if you want them.
 4. Click **Transcribe**.
 
-Videos are processed one at a time, and each row shows its progress. When a row says **Done**, you can:
+Videos are transcribed one at a time, and each row shows its progress. While one video is being transcribed, the next one is already being downloaded (not yet tested). When its row says **Downloaded, waiting**, it is ready and waits for its turn. You can still remove it, and its audio is deleted too.
+
+When a row says **Done**, you can:
 
 - click **View** to read the transcript, or copy it,
 - click **⬇** to download it as a `.txt` file,
@@ -378,8 +381,6 @@ The app supports the 100 languages that Whisper can transcribe. Pick one next to
 2. If the GPU engines are clearly faster, add one of them as the Mac engine. Windows and Ubuntu keep using faster-whisper.
 
 **Drag and drop your own files in the app.** Today, audio and video files can only be transcribed from the [command line](#command-line). The plan is to let you drop files onto the page, as a new kind of row next to the YouTube links. Large video files should not be copied needlessly, so the app will read them in place where it can. Browsers hide a dropped file's real location, so this needs either a file picker on the app's side or a "path to file" field. Which one is best will be decided when it is built.
-
-**Download the next video while the current one is being transcribed.** Today each link is handled completely (download, then transcription) before the next one starts. Downloading uses the network and transcribing uses the GPU or CPU, so they can overlap, like the stages of a pipeline in a processor. While video 1 is transcribed, video 2 would already be downloading. Transcriptions would still run one at a time, so the GPU is never shared. This saves the most time on a fast GPU, where the download is a large part of the total time.
 
 **Transcribe several videos at the same time on a big GPU.** Videos are transcribed one at a time on purpose: the GPU is already busy with one video, and two big models at once can run out of video memory. On a GPU with plenty of free memory, running two or more videos in parallel might still be faster, especially with the smaller models. The plan is to measure first: check how much video memory the chosen model needs, check how much is free, and test whether parallel runs really finish sooner than one after another. Only if they do, the app would start extra videos when the memory allows it and fall back to one at a time otherwise.
 
